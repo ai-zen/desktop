@@ -6,11 +6,12 @@
  *          a remote layer never starts a local host.
  */
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { pathsFor, isProcessAlive, readHostFile } from "@ai-zen/agents-sdk";
+import { isProcessAlive, pathsFor, readHostFile } from "@ai-zen/agents-sdk";
 import type { Paths } from "@ai-zen/agents-sdk";
 import {
   connectHost,
@@ -18,30 +19,21 @@ import {
   isTRPCClientError,
   localHostOf,
   localToken,
-  type HostLaunchStage,
   type HostRouter,
   type TRPCClient,
   type TRPCWebSocketClient,
 } from "@ai-zen/agents-sdk/server-client";
-import {
-  isLoopbackHost,
-  normalizeServerAddress,
-} from "@ai-zen/desktop-shared/address";
-import type { HostProcedureKind, HostRpcErrorPayload } from "@ai-zen/desktop-shared";
+import { isLoopbackHost, normalizeServerAddress } from "@ai-zen/desktop-shared/address";
+import type {
+  ConnectionProbe,
+  HostProcedureKind,
+  HostRpcErrorPayload,
+  HostSubscriptionEvent,
+} from "@ai-zen/desktop-shared";
 
 export interface HostHello {
   protocol: number;
   version: string;
-}
-
-export type HostEventSink = (event: HostSubscriptionEvent) => void;
-
-export interface HostSubscriptionEvent {
-  id: string;
-  kind: "data" | "error" | "complete";
-  data?: unknown;
-  error?: HostRpcErrorPayload;
-  deliver: (payload: unknown) => void;
 }
 
 export interface HostLayer {
@@ -56,8 +48,6 @@ export interface HostLayer {
   unsubscribe: (id: string) => void;
   onLost: (listener: (reason: string) => void) => void;
   hello: () => HostHello;
-  modules: () => readonly string[];
-  procedures: () => readonly string[];
   dispose: () => void;
 }
 
@@ -67,59 +57,19 @@ export interface HostLayerOptions {
   url?: string;
   token?: string;
   log?: (line: string) => void;
-  onStage?: (stage: HostLaunchStage) => void;
-  /** Test seams */
-  deps?: Partial<HostLayerDeps>;
-}
-
-export interface HostLayerDeps {
-  paths: (dataRoot: string) => Paths;
-  ensureHost: typeof ensureHost;
-  localHostOf: (paths: Paths) => ReturnType<typeof localHostOf>;
-  connectHost: (url: string, token: string) => Promise<{
-    client: TRPCClient<HostRouter>;
-    socket: TRPCWebSocketClient;
-  }>;
-  hostEntry: string;
-  hostFilePollMs: number;
-  goneAfterMs: number;
-  readHostFile: (path: string) => ReturnType<typeof readHostFile>;
-  isProcessAlive: (pid: number) => boolean;
-  localToken: (file: string) => string;
 }
 
 const require = createRequire(import.meta.url);
 
-export function bundledHostEntry(): string {
-  // Build output places host.mjs next to main.mjs; during development the same copy exists.
+function bundledHostEntry(): string {
   const beside = join(dirname(fileURLToPath(import.meta.url)), "host.mjs");
-  try {
-    require.resolve(beside);
-    return beside;
-  } catch {
-    const pkg = require.resolve("@ai-zen/agents-host/package.json");
-    return join(dirname(pkg), "dist", "cli.js");
-  }
-}
-
-function defaultDeps(): HostLayerDeps {
-  return {
-    paths: pathsFor,
-    ensureHost,
-    localHostOf: (paths) => localHostOf(paths),
-    connectHost: async (url, token) => await connectHost(url, { token }),
-    hostEntry: bundledHostEntry(),
-    hostFilePollMs: 2_000,
-    goneAfterMs: 15_000,
-    readHostFile,
-    isProcessAlive,
-    localToken,
-  };
+  if (existsSync(beside)) return beside;
+  const pkg = require.resolve("@ai-zen/agents-host/package.json");
+  return join(dirname(pkg), "dist", "cli.js");
 }
 
 export function createHostLayer(options: HostLayerOptions): HostLayer {
-  const deps: HostLayerDeps = { ...defaultDeps(), ...options.deps };
-  const paths = deps.paths(options.dataRoot);
+  const paths = pathsFor(options.dataRoot);
   const log = options.log ?? ((line: string) => console.info(line));
 
   let client: TRPCClient<HostRouter> | null = null;
@@ -127,8 +77,6 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
   let startedUrl = "";
   let startedPid: number | null = null;
   let hello: HostHello = { protocol: 0, version: "" };
-  let modules: readonly string[] = [];
-  let procedures: readonly string[] = [];
   let disposed = false;
   let lostFired = false;
   const lostListeners = new Set<(reason: string) => void>();
@@ -141,62 +89,12 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
     for (const listener of [...lostListeners]) listener(reason);
   };
 
-  const start = async (): Promise<void> => {
-    let url: string;
-    let token: string;
-    let versionHint: string | undefined;
-
-    if (options.mode === "local") {
-      url = await startLocal();
-      const found = deps.localHostOf(paths);
-      if (!found.ok) {
-        throw localLookupError(found, paths);
-      }
-      url = found.info.url;
-      token = found.token;
-      versionHint = found.info.version;
-      startedPid = found.info.pid;
-      startedUrl = url;
-    } else {
-      url = normalizeServerAddress(options.url ?? "");
-      const explicit = options.token?.trim() ?? "";
-      token = explicit !== "" ? explicit : isLoopbackHost(url) ? deps.localToken(paths.tokenFile) : "";
-      if (token === "") {
-        throw new Error(
-          isLoopbackHost(url)
-            ? `无法连接「${url}」：本机令牌不可读「${paths.tokenFile}」`
-            : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`,
-        );
-      }
-      startedUrl = url;
-    }
-
-    const connected = await deps.connectHost(url, token);
-    client = connected.client;
-    socket = connected.socket;
-    watchLost();
-
-    try {
-      const handshake = await client.host.initialize.query();
-      hello = { protocol: handshake.protocolVersion, version: handshake.versions.host };
-      modules = handshake.modules;
-      procedures = handshake.procedures;
-    } catch (error) {
-      log(`宿主握手失败（连接照常可用）：${messageOf(error)}`);
-      hello = { protocol: 0, version: versionHint ?? "unknown" };
-    }
-  };
-
   const startLocal = async (): Promise<string> => {
     const electron = process.versions["electron"] !== undefined;
     const previous = process.env["ELECTRON_RUN_AS_NODE"];
     if (electron) process.env["ELECTRON_RUN_AS_NODE"] = "1";
     try {
-      const at = await deps.ensureHost(paths, {
-        entry: deps.hostEntry,
-        log,
-        ...(options.onStage === undefined ? {} : { onStage: options.onStage }),
-      });
+      const at = await ensureHost(paths, { entry: bundledHostEntry(), log });
       at.spawned?.unref();
       return at.info.url;
     } finally {
@@ -226,7 +124,7 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
             if (disposed || lostFired) return;
             void currentSocket.close();
             fireLost("连接断开超过 15 秒");
-          }, deps.goneAfterMs);
+          }, 15_000);
           goneTimer.unref?.();
         },
       });
@@ -241,20 +139,62 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
         if (disposed || lostFired) return;
         let info: ReturnType<typeof readHostFile>;
         try {
-          info = deps.readHostFile(paths.hostFile);
+          info = readHostFile(paths.hostFile);
         } catch {
           return;
         }
-        if (info === undefined || !deps.isProcessAlive(info.pid)) {
+        if (info === undefined || !isProcessAlive(info.pid)) {
           fireLost("本机宿主已退出");
           return;
         }
         if (info.url !== startedUrl || (startedPid !== null && info.pid !== startedPid)) {
           fireLost("本机宿主已更换地址或进程");
         }
-      }, deps.hostFilePollMs);
+      }, 2_000);
       timer.unref?.();
       stopWatchers.push(() => clearInterval(timer));
+    }
+  };
+
+  const start = async (): Promise<void> => {
+    let url: string;
+    let token: string;
+    let versionHint: string | undefined;
+
+    if (options.mode === "local") {
+      await startLocal();
+      const found = localHostOf(paths);
+      if (!found.ok) throw localLookupError(found, paths);
+      url = found.info.url;
+      token = found.token;
+      versionHint = found.info.version;
+      startedPid = found.info.pid;
+      startedUrl = url;
+    } else {
+      url = normalizeServerAddress(options.url ?? "");
+      const explicit = options.token?.trim() ?? "";
+      token = explicit !== "" ? explicit : isLoopbackHost(url) ? localToken(paths.tokenFile) : "";
+      if (token === "") {
+        throw new Error(
+          isLoopbackHost(url)
+            ? `无法连接「${url}」：本机令牌不可读「${paths.tokenFile}」`
+            : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`,
+        );
+      }
+      startedUrl = url;
+    }
+
+    const connected = await connectHost(url, { token });
+    client = connected.client;
+    socket = connected.socket;
+    watchLost();
+
+    try {
+      const handshake = await client.host.initialize.query();
+      hello = { protocol: handshake.protocolVersion, version: handshake.versions.host };
+    } catch (error) {
+      log(`宿主握手失败（连接照常可用）：${messageOf(error)}`);
+      hello = { protocol: 0, version: versionHint ?? "unknown" };
     }
   };
 
@@ -262,32 +202,28 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
     start,
     invoke: async (path, kind, input) => {
       const procedure = procedureAt(client, path);
-      const fn = procedure[kind];
-      if (typeof fn !== "function") {
-        throw new Error(`宿主路由「${path}」不支持 ${kind}`);
+      if (kind === "query") {
+        if (procedure.query === undefined) throw new Error(`宿主路由「${path}」不支持 query`);
+        return await procedure.query(input);
       }
-      return await fn.call(procedure, input);
+      if (procedure.mutate === undefined) throw new Error(`宿主路由「${path}」不支持 mutate`);
+      return await procedure.mutate(input);
     },
     subscribe: (id, path, input, sink) => {
       const procedure = procedureAt(client, path);
-      if (typeof procedure.subscribe !== "function") {
-        sink({
-          id,
-          kind: "error",
-          error: { message: `宿主路由「${path}」不支持订阅` },
-          deliver: () => {},
-        });
+      if (procedure.subscribe === undefined) {
+        sink({ id, kind: "error", error: { message: `宿主路由「${path}」不支持订阅` } });
         return;
       }
       const subscription = procedure.subscribe(input, {
-        onData: (data: unknown) => sink({ id, kind: "data", data, deliver: () => {} }),
+        onData: (data: unknown) => sink({ id, kind: "data", data }),
         onError: (error: unknown) => {
           active.delete(id);
-          sink({ id, kind: "error", error: hostErrorPayload(error), deliver: () => {} });
+          sink({ id, kind: "error", error: hostErrorPayload(error) });
         },
         onComplete: () => {
           active.delete(id);
-          sink({ id, kind: "complete", deliver: () => {} });
+          sink({ id, kind: "complete" });
         },
       });
       active.set(id, () => subscription.unsubscribe());
@@ -302,8 +238,6 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
       lostListeners.add(listener);
     },
     hello: () => hello,
-    modules: () => modules,
-    procedures: () => procedures,
     dispose: () => {
       if (disposed) return;
       disposed = true;
@@ -317,7 +251,20 @@ export function createHostLayer(options: HostLayerOptions): HostLayer {
   };
 }
 
-export function procedureAt<T = any>(client: unknown, path: string): T {
+interface ProcedureProxy {
+  query?: (input: unknown) => Promise<unknown>;
+  mutate?: (input: unknown) => Promise<unknown>;
+  subscribe?: (
+    input: unknown,
+    observer: {
+      onData: (data: unknown) => void;
+      onError: (error: unknown) => void;
+      onComplete: () => void;
+    },
+  ) => { unsubscribe: () => void };
+}
+
+function procedureAt(client: unknown, path: string): ProcedureProxy {
   let node: unknown = client;
   for (const segment of path.split(".")) {
     if (typeof node !== "object" || node === null) {
@@ -328,16 +275,7 @@ export function procedureAt<T = any>(client: unknown, path: string): T {
   if (typeof node !== "object" || node === null) {
     throw new Error(`宿主路由中没有该过程：${path}`);
   }
-  return node as T;
-}
-
-export function canProcedurePath(client: unknown, path: string): boolean {
-  try {
-    procedureAt(client, path);
-    return true;
-  } catch {
-    return false;
-  }
+  return node as ProcedureProxy;
 }
 
 export function hostErrorPayload(cause: unknown): HostRpcErrorPayload {
@@ -349,6 +287,48 @@ export function hostErrorPayload(cause: unknown): HostRpcErrorPayload {
     if (typeof hostCode === "string") return { message, hostCode };
   }
   return { message };
+}
+
+export async function probeConnection(options: {
+  dataRoot: string;
+  url: string;
+  token?: string;
+}): Promise<ConnectionProbe> {
+  let url: string;
+  try {
+    url = normalizeServerAddress(options.url);
+  } catch (error) {
+    return { ok: false, message: messageOf(error) };
+  }
+  const paths = pathsFor(options.dataRoot);
+  const explicit = options.token?.trim() ?? "";
+  const token =
+    explicit !== "" ? explicit : isLoopbackHost(url) ? localToken(paths.tokenFile) : "";
+  if (token === "") {
+    return {
+      ok: false,
+      message: isLoopbackHost(url)
+        ? `本机令牌不可读：「${paths.tokenFile}」中没有可用的凭证`
+        : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`,
+    };
+  }
+  const startedAt = Date.now();
+  let socket: TRPCWebSocketClient | null = null;
+  try {
+    const connected = await connectHost(url, { token });
+    socket = connected.socket;
+    const handshake = await connected.client.host.initialize.query();
+    return {
+      ok: true,
+      protocol: handshake.protocolVersion,
+      version: handshake.versions.host,
+      elapsedMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return { ok: false, message: messageOf(error).split(token).join("***") };
+  } finally {
+    if (socket !== null) await socket.close();
+  }
 }
 
 function localLookupError(

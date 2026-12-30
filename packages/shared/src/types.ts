@@ -1,7 +1,6 @@
 // Shared IPC contract between the Electron main process and the renderer.
 // Business data types are imported from the 2.0 SDK (type-only; nothing here is bundled).
 
-import type { AgentNS } from "@ai-zen/agents-core";
 
 // ==================== Connection ====================
 
@@ -76,26 +75,7 @@ export interface ElectronAPI {
   host: HostControls;
 }
 
-// ==================== UI helpers shared by main and render ====================
-
-export type MessageRole =
-  | AgentNS.Role.User
-  | AgentNS.Role.Assistant
-  | AgentNS.Role.System
-  | AgentNS.Role.Tool
-  | AgentNS.Role.Function
-  | AgentNS.Role.Unknown;
-
-export interface MessageStreamView {
-  text: string;
-  reasoning: string;
-}
-
-export type SessionRowLite = {
-  id: string;
-  name: string;
-  pinned: boolean;
-};
+// ==================== IPC channel names ====================
 
 export const HOST_EVENT_CHANNEL = "host:event";
 export const CONNECTION_STATE_CHANNEL = "connection:state";

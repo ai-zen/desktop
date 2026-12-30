@@ -16,7 +16,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ai-zen/agents-core": "link:../../../agents/packages/core"

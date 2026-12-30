@@ -5,6 +5,8 @@
     "build:main": "pnpm --filter @ai-zen/desktop-main build",
     "build:render": "pnpm --filter @ai-zen/desktop-render build",
     "build": "pnpm build:render && pnpm build:main",
+    "typecheck": "pnpm --filter @ai-zen/desktop-shared typecheck && pnpm --filter @ai-zen/desktop-main typecheck && pnpm --filter @ai-zen/desktop-render typecheck",
+    "test": "pnpm --filter @ai-zen/desktop-main test && pnpm --filter @ai-zen/desktop-render test",
     "dev": "node scripts/dev.mjs",
     "pack": "pnpm build && pnpm --filter @ai-zen/desktop-main run pack",
     "dist": "pnpm build && pnpm --filter @ai-zen/desktop-main run dist"

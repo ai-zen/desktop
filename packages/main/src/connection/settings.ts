@@ -10,10 +10,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import {
-  isLoopbackHost,
-  normalizeServerAddress,
-} from "@ai-zen/desktop-shared/address";
+import { normalizeServerAddress } from "@ai-zen/desktop-shared/address";
 import type { ConnectionSettings } from "@ai-zen/desktop-shared";
 
 export function connectionSettingsPath(dataRoot: string): string {
@@ -96,30 +93,10 @@ export function connectionLabel(settings: ConnectionSettings): string {
   return settings.mode === "local" ? "本机服务端" : settings.url ?? "";
 }
 
-export function describeConnection(settings: ConnectionSettings): string {
-  return settings.mode === "local"
-    ? "本地（发现文件 + 本机令牌）"
-    : `远程 ${settings.url ?? ""}${settings.token === undefined ? "（凭证取本机令牌）" : ""}`;
-}
-
 export function readSettingsFor(dataRoot: string): ConnectionSettings | null {
   return readConnectionSettings(connectionSettingsPath(dataRoot));
 }
 
 export function writeSettingsFor(dataRoot: string, settings: ConnectionSettings): void {
   writeConnectionSettings(connectionSettingsPath(dataRoot), settings);
-}
-
-export function localTokenFor(dataRoot: string): string {
-  return localToken(pathsFor(dataRoot).tokenFile);
-}
-
-export function remoteTokenHint(url: string, tokenFile: string): string {
-  return isLoopbackHost(url)
-    ? `本机令牌不可读：「${tokenFile}」中没有可用的凭证`
-    : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`;
-}
-  return isLoopbackHost(url)
-    ? `本机令牌不可读：「${tokenFile}」中没有可用的凭证`
-    : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`;
 }
