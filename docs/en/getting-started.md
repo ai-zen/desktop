@@ -1,78 +1,77 @@
 ---
-title: Getting Started
-description: Environment requirements, installation, startup, usage flow and a quick overview of core concepts for AI-Zen Desktop
+title: Quick Start
+description: Requirements, install, dev startup, first-run flow and core concepts of AI-Zen Desktop 2.0
 outline: deep
 ---
 
-# Getting Started
+# Quick Start
 
-## Environment Requirements
+## Requirements
 
 | Item | Requirement |
 |------|-------------|
-| Package manager | pnpm (the repository uses a pnpm workspace, see `pnpm-workspace.yaml`) |
-| Node.js | `package.json` does not declare `engines`; a Node toolchain is required for development. Electron 43 ships Node 24.x |
-| Platform | Electron is cross-platform; debugging examples mainly target Windows |
-| CDP tools | `.ai-zen/tools/cdp-*.mjs` need Node.js ≥ 21 (built-in `WebSocket` / `fetch`, zero external dependencies) |
+| Package manager | pnpm (workspace, see `pnpm-workspace.yaml`) |
+| Node.js | Node toolchain for development; Electron 43 bundles Node 24.x (used by the packaged host) |
+| Platform | Electron is cross-platform; real-machine debugging examples target Windows |
+| Sibling repository | `../agents` (`@ai-zen/agents-core` / `@ai-zen/agents-sdk` / `@ai-zen/agents-host`), linked via `link:../../../agents/packages/...` |
 
-## Installation
+## Install
 
 ```bash
-# Install all workspace dependencies at the repository root
+# in the desktop/ root
 pnpm install
 ```
 
 > If the Electron binary download fails, see [Environment Setup](./electron-setup.md).
 
-## Start the Development Environment
+## Dev Startup
 
 ```bash
-# One-click development: rolldown watch(main) + vite(render) + nodemon restarts electron
 pnpm dev
 ```
 
-- Composition: `vite` (render hot reload) + `rolldown --watch` (main compile) + `nodemon` (restart electron on main changes) + `electron` (with `--remote-debugging-port=9222`)
-- In development mode Electron loads `http://localhost:5173` (**hard-coded** in `packages/main/src/app.ts`), CDP debug port `9222` (override with the `CDP_PORT` env var)
+- Runs `vite` (renderer HMR) + `rolldown --watch` (main) + `nodemon` (restart Electron on main changes) + Electron with `--remote-debugging-port=9222`.
+- In development the renderer loads `http://localhost:5173`.
+- Data root: `AI_ZEN_DIR` if set, otherwise `~/.ai-zen`.
 
-> ⚠️ **Make sure there is no already-running dev instance before starting**:
-> Two vite processes fight over port 5173 (the later one backs off to 5174, but Electron hard-codes 5173), and two Electron processes fight over CDP 9222, leading to unpredictable behavior.
-> If an instance already exists, use [CDP Debugging](./cdp-debug.md) directly and do not run `pnpm dev` again.
+> ⚠️ Confirm no dev instance is already running before starting: duplicate vite (5173) or Electron (9222) processes make behavior unpredictable. If one is running, debug it through CDP or terminate the whole process tree first.
 
-## Build and Type Check
+## Typecheck, Tests and Build
 
 ```bash
-# Build everything
-pnpm build
-
-# render type check (after changing apis/stores/views)
-cd packages/render && pnpm exec vue-tsc --noEmit
-
-# main build (after changing server/main)
-cd packages/main && pnpm build
+pnpm typecheck   # shared / main tsc + render vue-tsc
+pnpm test        # main + render vitest
+pnpm build       # render Vite build + main rolldown build (copies host.mjs)
 ```
 
-## Usage Flow (User Perspective)
+- Run all three after changing `packages/main/src/**` or `packages/render/src/**`.
+- On the Linux server no Electron / browser / resident host is started; real GUI verification items live in `TODO.md`.
+- Building requires the `agents` packages (`sdk` / `host` / `core`) to have their `dist/` built.
 
-The first screen after launch is the **connection status screen** (the window comes up first, the connection after): it shows "connecting to <label>" (during a retry wait it adds "retry N, in about X seconds"); only once the connection is `ready` does the app fall through to the guide page or the main interface, depending on whether any workspace exists. When it cannot connect, that screen shows the error (including "still not connected after 3 retries") together with "retry" and "go to settings" — **the settings page is reachable while disconnected**: switch back to "local" or change the address / credential there, and a successful save-and-reconnect takes you to the main interface.
+## Usage Flow
 
-Once connected, on first launch you enter the **guide page** (when there is no workspace), create a workspace (name/directory are both optional; directory defaults to Desktop), then enter the main interface:
-
-1. **Create a workspace**: Sidebar "Create" → fill in name + choose directory (`dialog:selectDirectory` native directory picker, defaults to Desktop, remembers last location)
-2. **Create a conversation**: Button + dropdown to select an Agent (default preselected) → enter the conversation
-3. **Send a message**: User message appears on screen → AI streams a reply (reasoning / tool calls can be collapsed)
-4. **Stop generation**: While streaming, the send button switches to "Stop" → the server cancels this turn, keeping the already-generated part
-5. **Switch conversations**: Switch at any time; `getState` asks the server for a live snapshot every time, so nothing is lost
+1. **First-run guide**: without `connection.json`, the window shows the setup screen. Choose Local (read/launch the 2.0 host) or Remote (address + credential, with a Test Connection button).
+2. **Connection state**: connecting runs in the background. On failure the status screen shows the reason and retry progress (1s / 2s / 5s, up to 3 retries) with Retry / Go to Settings.
+3. **API key onboarding**: after connecting, if no endpoint has an API key, the credentials screen appears; fill in the key for any endpoint and save to continue, or open Settings.
+4. **Workspace**: the guide screen creates the first workspace (name and directory optional, default desktop); later workspaces can be added, renamed, reloaded or removed from the sidebar.
+5. **Chat**: create a session and choose an assistant; messages stream in with collapsible thinking, tool calls and tool results; sending while working queues input; the status bar shows model, thinking level, context usage, rate, gates and async tasks.
+6. **Controls**: `Ctrl+C` stops (copy still works with a selection), `Ctrl+R` continues when the output gate is paused, `Esc` stops / cancels handoff / clears input; above the input you can switch model and thinking level, toggle input/output gates and attach images.
+7. **`@` mentions**: typing `@` lists workspace files (`workspace.files`); Enter / Tab / click inserts `@path`.
+8. **Search**: the sidebar search box queries both sessions and messages (`search.sessions` / `search.messages`); clicking a hit opens that session.
+9. **Settings center**: connection, host upgrade, general, models, agents, MCP, plugins, credentials and schedules.
 
 ## Core Concepts
 
-- **Workspace**: `{ id, name, cwd }`; `cwd` is the working directory conversations run in on the server, defaulting to Desktop as fallback; deleting a workspace cascades to delete its conversations.
-- **Conversation**: `{ id, workspaceId, agentId, modelId, name, messages, createdAt, updatedAt }`; `modelId` is the model this conversation **effectively** uses (the server's three-level resolution result).
-- **Model priority**: conversation `modelId` > Agent definition > global default.
-- **the agent belongs to the server**: each conversation has an agent on the server that lives as long as the conversation does (readable while streaming); the server reclaims it on an idle grace period. When idle, the server's archive takes over.
-- **`chat:push` events**: `start → user → message… → done / error` (+ independent `migrated` / `renamed` / `notice` / `agents`).
+- **Host**: the AI-Zen 2.0 host process; the desktop only holds a connection. Stopping the host shows the status screen; when it comes back the desktop reconnects to `ready` and reloads data.
+- **Workspace**: `{ id, name, cwd, created_at }`; `cwd` is the session working directory; removing a workspace deletes its sessions.
+- **Session**: persisted row (`name`, `agent_id`, `model_id`, `lineage`, `handoff_from`, `pinned`, …) plus runtime state (`alive`, `state`, `queued`, `input_paused`, `output_paused`, `handing_off`, `attended`).
+- **Live session events**: `session.open` gives the initial snapshot; `session.update` pushes messages, chunks, state, inbox, gates, forms, notices, async tasks and handoff; `session.watch` pushes session list changes.
+- **Model priority**: session `model_id` > agent definition `model_id` > setting `default_model`.
+- **Assets**: uploading an image returns an `asset_id`; message content sections send `{ type: "asset", asset_id }` and render the image.
+- **Schedules**: `schedule.*` schedules messages on the host with at / every / cron rules targeting an existing or new session.
 
 ## References
 
-- [Architecture Design](./desktop-design.md) — layering, connection, protocol surface, state ownership
-- [Environment Setup](./electron-setup.md) — Electron binary, `path.txt`
-- [CDP Debugging](./cdp-debug.md) — DevTools Protocol debugging methods
+- [Architecture Design](./desktop-design.md)
+- [Environment Setup](./electron-setup.md)
+- [CDP Debugging](./cdp-debug.md)

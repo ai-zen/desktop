@@ -1,39 +1,38 @@
 ---
 title: CDP Debugging
-description: Methods and toolset for debugging the Desktop renderer process via the Chrome DevTools Protocol
+description: Debugging the desktop renderer with Chrome DevTools Protocol and the electron-devtools MCP
 ---
 
 # CDP Remote Debugging Guide
 
-Electron enables the Chrome DevTools Protocol at startup via `--remote-debugging-port=9222`.
+Electron starts with `--remote-debugging-port=9222`, enabling the Chrome DevTools Protocol (`pnpm dev` and `packages/main/package.json`'s `start` both pass it).
 
-## Recommended approach: use the CDP toolset
+## Recommended: electron-devtools MCP
 
-The project provides 7 CDP debugging tools in the `.ai-zen/tools/` directory, which AI Agents can automatically discover and invoke:
+`.mcp.json` configures `electron-devtools` (chrome-devtools MCP with `--browserUrl http://127.0.0.1:9222`). Typical sequence:
 
-| Tool | Function |
-|------|----------|
-| `cdp_list_pages` | List all debuggable pages |
-| `cdp_evaluate` | Execute JS code in the page |
-| `cdp_screenshot` | Save a page screenshot as PNG |
-| `cdp_get_dom` | Get the page DOM structure |
-| `cdp_get_css_vars` | Get CSS custom properties |
-| `cdp_console` | Listen to console log output |
-| `cdp_diagnose` | Comprehensive diagnostics (page info, Vue structure, theme, performance, errors) |
+1. `list_pages` to get the pageId (title `AI-Zen Desktop`, URL `http://localhost:5173/`)
+2. `take_snapshot` to get element uids
+3. `click` / `fill` / `press_key` to interact
 
-These tools use Node.js native `WebSocket` and `fetch` (requires Node.js ≥ 21), zero external dependencies.
+Notes:
 
-## Manual debugging approach
+- pageIds change after every Electron restart; call `list_pages` again.
+- Perform an action before inspecting `list_console_messages` / `list_network_requests`.
+- The tool only covers the renderer; main process logs go to Electron stdout, host logs to `<data root>/v2/logs/app.log`.
+- Do not screenshot with non-vision models; delete temporary screenshots afterwards (`preview-*.png` is gitignored).
 
-### Access DevTools in the browser
+## Manual Debugging
+
+### DevTools in a browser
 
 ```
 http://127.0.0.1:9222/json
 ```
 
-Returns a JSON list; click `devtoolsFrontendUrl` to open the full DevTools.
+Open `devtoolsFrontendUrl` from the returned JSON list.
 
-### Call CDP directly over WebSocket (Node.js ≥ 21)
+### Raw CDP over WebSocket (Node.js ≥ 21)
 
 ```js
 const ws = new WebSocket("ws://127.0.0.1:9222/devtools/page/{PAGE_ID}");
@@ -44,13 +43,9 @@ function send(method, params = {}) {
 }
 
 ws.onopen = () => {
-  // Get the DOM structure
   send("Runtime.evaluate", {
     expression: `document.body.innerHTML.substring(0, 3000)`,
   });
-
-  // Or take a screenshot
-  send("Page.captureScreenshot", { format: "png" });
 };
 
 ws.onmessage = (event) => {
@@ -59,21 +54,20 @@ ws.onmessage = (event) => {
 };
 ```
 
-> Node.js ≥ 21 provides built-in `globalThis.WebSocket`, no need to install the `ws` package.
+> Node.js ≥ 21 ships `globalThis.WebSocket`; no `ws` package needed.
 
-## Common CDP methods
+## Common CDP Methods
 
 | Method | Purpose |
 |--------|---------|
-| `DOM.getDocument` | Get the full DOM tree |
-| `Runtime.evaluate` | Execute JS code |
-| `Page.captureScreenshot` | Take a page screenshot |
+| `DOM.getDocument` | Fetch the DOM tree |
+| `Runtime.evaluate` | Evaluate JavaScript |
+| `Page.captureScreenshot` | Capture a screenshot |
 | `Console.enable` | Listen to console logs |
 | `Network.enable` | Listen to network requests |
 
 ## Notes
 
-- Prefer the CDP toolset in `.ai-zen/tools/` (auto-discovered by AI Agents)
-- The debug port is passed by the launch command: both `pnpm dev` (through `scripts/dev.mjs`) and `start` in `packages/main/package.json` use `--remote-debugging-port`
-- The port defaults to `9222`; when it is taken, switch it with the `CDP_PORT` env var (`CDP_PORT=9333 pnpm dev`). `app.commandLine.appendSwitch` in code does not work
-- Remember to close the Electron process after use to avoid port occupation
+- Default port is `9222`; `ECONNREFUSED 127.0.0.1:9222` means the app was not started with `--remote-debugging-port=9222` or is not running.
+- Always use pageId / uid values from the latest tool call.
+- Terminate leftover Electron / dev processes after debugging to free the port.

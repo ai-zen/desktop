@@ -1,27 +1,26 @@
 ---
 title: CDP 调试
-description: 通过 Chrome DevTools Protocol 调试 Desktop 渲染进程的方法与工具集使用
+description: 通过 Chrome DevTools Protocol 与 electron-devtools MCP 调试 Desktop 渲染进程
 ---
 
 # CDP 远程调试指南
 
-Electron 启动时通过 `--remote-debugging-port=9222` 开启了 Chrome DevTools Protocol。
+Electron 启动时通过 `--remote-debugging-port=9222` 开启 Chrome DevTools Protocol（`pnpm dev` 与 `packages/main/package.json` 的 `start` 均已带上）。
 
-## 推荐方式：使用 CDP 工具集
+## 推荐方式：electron-devtools MCP
 
-项目提供了 7 个 CDP 调试工具，位于 `.ai-zen/tools/` 目录下，可供 AI Agent 自动发现和调用：
+项目 `.mcp.json` 已配置 `electron-devtools`（chrome-devtools MCP，`--browserUrl http://127.0.0.1:9222`）。典型顺序：
 
-| 工具 | 功能 |
-|------|------|
-| `cdp_list_pages` | 列出所有可调试页面 |
-| `cdp_evaluate` | 在页面中执行 JS 代码 |
-| `cdp_screenshot` | 页面截图保存为 PNG |
-| `cdp_get_dom` | 获取页面 DOM 结构 |
-| `cdp_get_css_vars` | 获取 CSS 自定义属性 |
-| `cdp_console` | 监听控制台日志输出 |
-| `cdp_diagnose` | 综合诊断（页面信息、Vue 结构、主题、性能、错误） |
+1. `list_pages` 拿到 pageId（页面标题 `AI-Zen Desktop`，URL `http://localhost:5173/`）
+2. `take_snapshot` 拿到元素 uid
+3. `click` / `fill` / `press_key` 操作
 
-这些工具使用 Node.js 原生 `WebSocket` 和 `fetch`（需 Node.js ≥ 21），零外部依赖。
+注意：
+
+- Electron 重启后 pageId 会全部变化，重新 `list_pages`。
+- 控制台与网络先做动作，再 `list_console_messages` / `list_network_requests`。
+- 工具只覆盖渲染进程；主进程日志在 Electron stdout，宿主日志在 `<数据根>/v2/logs/app.log`。
+- 非视觉模型不要截图；确需截图的临时产物用完即删（`preview-*.png` 已在 `.gitignore`）。
 
 ## 手动调试方式
 
@@ -31,7 +30,7 @@ Electron 启动时通过 `--remote-debugging-port=9222` 开启了 Chrome DevTool
 http://127.0.0.1:9222/json
 ```
 
-返回 JSON 列表，点击 `devtoolsFrontendUrl` 即可打开完整 DevTools。
+返回 JSON 列表，点击 `devtoolsFrontendUrl` 打开完整 DevTools。
 
 ### 通过 WebSocket 直接调用 CDP（Node.js ≥ 21）
 
@@ -44,13 +43,9 @@ function send(method, params = {}) {
 }
 
 ws.onopen = () => {
-  // 获取 DOM 结构
   send("Runtime.evaluate", {
     expression: `document.body.innerHTML.substring(0, 3000)`,
   });
-
-  // 或截图
-  send("Page.captureScreenshot", { format: "png" });
 };
 
 ws.onmessage = (event) => {
@@ -73,7 +68,6 @@ ws.onmessage = (event) => {
 
 ## 注意事项
 
-- 推荐优先使用 `.ai-zen/tools/` 中的 CDP 工具集（会被 AI Agent 自动发现）
-- 调试端口由启动命令传入：`pnpm dev`（`scripts/dev.mjs` 转给 electron）与 `packages/main/package.json` 的 `start` 都用 `--remote-debugging-port`
-- 端口默认 `9222`，被占用时用环境变量 `CDP_PORT` 换一个（`CDP_PORT=9333 pnpm dev`）；在代码里 `app.commandLine.appendSwitch` 无效
-- 使用完记得关闭 Electron 进程，避免端口占用
+- 端口默认 `9222`；`ECONNREFUSED 127.0.0.1:9222` 表示应用没带 `--remote-debugging-port=9222` 启动或没启动。
+- pageId 与 uid 以当次工具返回为准；Electron 重启后需要重新获取。
+- 使用完记得关闭残留的 Electron / dev 进程，避免端口占用。

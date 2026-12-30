@@ -1,17 +1,51 @@
 # TODO — desktop
 
 待办按「最小下一步 + 验收标准」写，不写愿望。每条都注明**为什么还没做**，免得下次有人以为它已经验过。
-已完成的不进这个文件（那些进 git 历史与 `docs/`）。
+已完成的不进这个文件（那些进 git 历史与 `docs/`）；本批续作按仓主要求先逐条勾销。
 
 ---
 
-## 1. Windows 真机 GUI 验证（2.0 重写后全部界面与交互）
+## 0. 2.0 重写续作：本批需求逐条勾销
+
+- [x] API Key 首启向导：独立凭据屏（`views/onboarding`），端点表单抽成 `components/EndpointFields.vue` 与设置页「模型」共用；`App.vue` 优先级链：设置页 → setup(unset) → 状态屏 → 凭据屏 → guide/main，用户在设置页时不被弹走。
+- [x] `docs/zh` 与 `docs/en` 按 2.0 重写（index / desktop-design / getting-started / cdp-debug；electron-setup 保持仍有效的内容）。
+- [x] 消息附件/图片上传：输入区选图/粘贴图片，缩略图预览，发送时逐张 `asset.upload`（带 `session_id`），内容段带 `asset_id`；消息气泡经 `asset.get` 渲染图片（`components/MessageAssets.vue`）。
+- [x] `@` 文件补全：`workspace.files`（扫描期轮询），本地路径评分排序，Enter/Tab/点击插入 `@路径`。
+- [x] 全局搜索入口：侧栏搜索框同时调用 `search.sessions` 与 `search.messages`，结果可点击打开对应会话。
+- [x] 宿主升级：设置页「宿主」页（当前版本/协议、检查最新版本、指定版本升级），调用 `upgrades.upgrade`。
+- [x] 「需要你」收件箱 + 托盘/系统通知：聚合待作答表单、交接等待确认、通知与失败、异步任务结束；侧栏入口与弹窗列表；main 进程托盘角标/菜单与 `Notification`，点击直达对应会话（当前激活会话标记 `silent`，不触发系统通知，遵守 `session.attended` 语义）。
+- [x] 定时任务管理页：设置页「定时」页（`schedule.list/create/update/delete`，支持 at / every / cron 规则与下次运行时间预览、启停、编辑、删除）。
+- [x] Cmd/Ctrl+K 命令面板：跳会话、切模型、切思考档、开合收信闸/受理闸、停止/继续/重新加载、新建对话、打开设置。
+- [x] 全局快捷键呼出迷你提问窗：`CommandOrControl+Shift+Space` 打开无边框小窗，向当前激活会话直接 `session.push`。
+- [x] 上下文中心：对话右侧面板显示当前会话 id、工作区路径、模型与思考档、记忆文件路径、数据根、宿主日志、可见工具/技能/MCP 与插件清单（`session.context` + `app.info`）。
+- [x] 会话血缘树/子会话面板：按 `lineage` 构建血缘树、显示 `handoff_from` 交接链；直接子会话静默订阅实时消息（不抢占 `attended`、不主动唤醒），点击打开会话；回投结果以「来自 …」消息展示。
+- [x] 用量与费用面板：累计输入/输出/总 token、缓存读写、最近上下文、实时/平均速率、消息与助手回复数、最近带用量调用列表。
+- [x] 模型/思考档紧贴输入框切换：输入区工具条原有下拉保留并继续可用（同时可从命令面板切换）。
+- [x] MCP / 插件 / 凭据状态：MCP 列表显示连接状态（已连接/连接中/未连接/错误）与测试连接（`mcp.servers.status` / `mcp.servers.test`）及「需要 Key」提示；端点显示「已配置 Key / 需要 Key」；插件状态原有展示；凭据页显示端点 Key 状态与令牌有效/已撤销。
+- [x] 消息级「回到此消息」：复用现有 `session.rewind`（UI 上的「撤回至此」）。
+- [ ] 逐工具调用授权审批流：**仓主决定不做**。
+- [ ] 文件级 diff 回滚/检查点：**仓主决定不做**（消息级 rewind 已有）。
+- [ ] agent 计划可视化：**暂缓**，将来可作为内置 TODO 插件。
+- [ ] 连接配置/地址规则下沉 sdk：涉及 `agents` / `cli` 仓库，**另议**，本批未动。
+- [ ] 费用金额：2.0 模型目录当前没有价格字段，用量面板只显示 token/速率/最近调用，未显示金额；等宿主模型目录提供价格字段后再接。
+- [ ] 宿主新增的最小改动尚未在 `agents` 仓库提交（按仓主要求由仓主统一提交，本机已改并构建验证）：
+  - `form.pending`（聚合待作答表单）
+  - `session.context`（上下文中心可见工具/技能/MCP）
+  - `mcp.servers.status` / `mcp.servers.test`
+  - `AsyncTasks` 任务结束时写通知（异步任务结束聚合）
+  - `HOST_ERROR_CODES` 新增 `mcp-server-disabled` / `mcp-transport-missing` / `mcp-connect-failed`
+- [ ] 真机 GUI 验收（见第 1 节）。
+- [ ] `TODO.md` 提到的老项：`desktop/docs` 已重写；website 同步仍按仓库口径另议，本批未动。
+
+---
+
+## 1. Windows 真机 GUI 验证（2.0 重写 + 本批续作）
 
 **现状（事实）**
 
 - 本机是 Linux 服务器、2 核 1.9 GB：按要求未启动 Electron / 浏览器 / 常驻宿主。
-- 已做本机验证：`pnpm typecheck`、`pnpm test`（main 16 + render 11）、`pnpm build`（render Vite + main rolldown，含复制 `dist/host.mjs`）全部通过。
-- 单元测试只覆盖连接配置读写、连接状态机、会话镜像与状态计算，不覆盖真实宿主与界面。
+- 已做本机验证：`pnpm typecheck`、`pnpm test`（main + render）、`pnpm build`（render Vite + main rolldown，含复制 `dist/host.mjs`），以及 `agents` 侧 sdk/host 构建通过。
+- 单元测试覆盖连接配置读写、连接状态机、会话镜像、状态计算、`@` 解析/排序、版本比较、素材内容段组装、cron 下次时间预览；不覆盖真实宿主、托盘/通知/全局快捷键/迷你窗口与系统界面。
 
 **最小下一步**
 
@@ -22,68 +56,30 @@
 1. 全新 `AI_ZEN_DIR` 启动 → 出现首启引导屏（不是连接状态屏）；选「本机」保存后能拉起 2.0 宿主（`dist/host.mjs`，`ELECTRON_RUN_AS_NODE=1`），窗口进入主界面；`<AI_ZEN_DIR>/desktop/connection.json` 为 `0600` 且内容为 `{ "mode": "local" }`。
 2. 引导屏选「远程」+ 连不上的地址（如 `127.0.0.1:1`）→ 状态屏给出原因，可重试 / 可去设置改地址；连不上时不应留下已写配置（除非配置保存后连接失败，此时状态机按 1s/2s/5s 重试后停在 error 并说明「已保存」）。
 3. 设置页「连接」：测试连接（不落盘、不影响当前连接）、保存并重连（立即换连接，进行中的回答中断）；本地/远程切换后侧栏、会话、模型、设置全部来自新宿主。
-4. 会话：工作空间创建（默认桌面目录）、重命名、重新加载、删除；新建对话选助手；会话列表 `session.watch` 实时更新（运行中圆点、排队数、交接中标记）。
-5. 消息流：发送后在流式期间看到增量正文/思考与工具调用/工具结果；完成后转录完整；`hidden` 消息不显示；`omit` 消息有已作废样式；状态错误与通知条都可见。
-6. 运行中发送进入排队区（显示 priority/source/预览），可清空队列；`收信闸` 关闭后禁止发送并可重新打开；`受理闸` 关闭后显示排队提示与「继续执行」；输入框内 `Ctrl+C` 停止（有选区时可复制）、`Ctrl+R` 继续执行、`Esc` 停止/取消交接/清空输入。
-7. 停止（`session.cancel`）、撤回至某条用户消息（内容回到输入框且消息列表刷新）、关闭/唤醒会话、交接（self / summary / 取消）、自动交接 off/on/smart、交接阈值设置均生效。
-8. 表单：阻塞/非阻塞表单的出现与作答（字符串/枚举/数字/整数/布尔/数组、必填与格式校验、拒绝/取消）；作答后表单消失且会话继续。
-9. 状态条：模型切换与思考档切换（含跟随默认）、上下文用量、速率、阶段、异步任务数量行（`_async_tasks`）显示正确。
-10. 配置中心：「通用」设置项读写与恢复默认；「模型」端点新增/修改 API Key/删除、文本与图片模型 JSON 编辑/重置/删除；「助手」JSON 编辑/新增/重置/删除；「MCP」按工作空间列出并增删改用户级/项目 `.ai-zen` 层；「插件」启停/重载；「凭据」创建（明文只显示一次）/撤销。
-11. 断开宿主（结束宿主进程或换错地址）→ 状态屏出现并可重连；宿主重启后自动回到 `ready` 并重新加载数据。
-12. `pnpm pack` / `pnpm dist` 产物能启动且宿主能拉起（打包后的 asar 内 `dist/host.mjs` 存在，Electron 内置 Node 支持宿主使用的 `node:sqlite`）；宿主日志写入 `<数据根>/v2/logs/app.log`。
+4. API Key 凭据屏：连上后所有端点无 Key 时出现；保存任意端点 Key 后进入 guide/main；设置页「模型」与凭据屏表单行为一致；在设置页填写 Key 时不会被弹回凭据屏。
+5. 会话：工作空间创建（默认桌面目录）、重命名、重新加载、删除；新建对话选助手；会话列表 `session.watch` 实时更新（运行中圆点、排队数、交接中标记）。
+6. 消息流：发送后在流式期间看到增量正文/思考与工具调用/工具结果；完成后转录完整；`hidden` 消息不显示；`omit` 消息有已作废样式；状态错误与通知条都可见。
+7. 图片附件：输入区选图与粘贴图片显示缩略图，可移除；发送时先 `asset.upload` 后带 `asset_id` 推送；消息气泡显示图片；超 4MB 图片被拒绝并有提示。
+8. `@` 文件补全：输入 `@` 显示工作空间文件（扫描中提示），键盘上下/Enter/Tab 与点击都能插入 `@路径`，Esc 关闭补全菜单。
+9. 运行中发送进入排队区（显示 priority/source/预览），可清空队列；`收信闸` 关闭后禁止发送并可重新打开；`受理闸` 关闭后显示排队提示与「继续执行」；输入框内 `Ctrl+C` 停止（有选区时可复制）、`Ctrl+R` 继续执行、`Esc` 停止/取消交接/清空输入。
+10. 停止（`session.cancel`）、撤回至某条用户消息（内容回到输入框且消息列表刷新）、关闭/唤醒会话、交接（self / summary / 取消）、自动交接 off/on/smart、交接阈值设置均生效。
+11. 表单：阻塞/非阻塞表单的出现与作答（字符串/枚举/数字/整数/布尔/数组、必填与格式校验、拒绝/取消）；作答后表单消失且会话继续。
+12. 状态条：模型切换与思考档切换（含跟随默认，输入区工具条与命令面板都可用）、上下文用量、速率、阶段、异步任务数量行（`_async_tasks`）显示正确。
+13. 配置中心：「通用」设置项读写与恢复默认；「模型」端点新增/修改 API Key（显示已配置/需要 Key）/删除、文本与图片模型 JSON 编辑/重置/删除；「助手」JSON 编辑/新增/重置/删除；「MCP」按工作空间列出并增删改用户级/项目 `.ai-zen` 层，显示连接状态与测试连接；「插件」启停/重载；「凭据」创建（明文只显示一次）/撤销与端点 Key 状态；「定时」创建/编辑/启停/删除与下次运行预览；「宿主」检查最新版本与指定版本升级。
+14. 「需要你」收件箱：另一会话出现阻塞表单/交接确认/失败通知/异步任务结束通知时，侧栏计数更新、托盘菜单出现条目、后台窗口有新系统通知；点击通知或托盘项打开对应会话；当前激活会话的事项不触发系统通知（`silent`）。
+15. 定时任务：at / every / cron 规则创建后宿主按计划投递到目标会话或新会话；next_run_at、last_status、last_error 显示正确。
+16. 全局搜索：侧栏搜索返回会话与消息命中，点击打开会话；Cmd/Ctrl+K 命令面板可跳会话、切模型/思考档、执行常用命令，Esc 关闭。
+17. 全局快捷键 `CommandOrControl+Shift+Space` 呼出迷你提问窗，向当前会话发送消息并隐藏；主窗口切换会话后迷你窗显示新会话名。
+18. 血缘与上下文/用量面板：血缘树显示当前会话祖先/子会话与交接链；子会话卡片显示实时状态与最近消息且不唤醒未运行子会话、不改变 `attended`；上下文面板显示 session id/工作区路径/模型与思考档/记忆文件/数据根/日志/工具/技能/MCP/插件；用量面板显示 token/速率/最近调用。
+19. 断开宿主（结束宿主进程或换错地址）→ 状态屏出现并可重连；宿主重启后自动回到 `ready` 并重新加载数据。
+20. `pnpm pack` / `pnpm dist` 产物能启动且宿主能拉起（打包后的 asar 内 `dist/host.mjs` 存在，Electron 内置 Node 支持宿主使用的 `node:sqlite`）；宿主日志写入 `<数据根>/v2/logs/app.log`；托盘图标、系统通知与全局快捷键在 Windows 上可用。
 
 ---
 
-## 2. API Key 首次引导仍是「提示一句 + 跳到设置页」
+## 2. 跨仓 / 后续事项
 
-**现状（事实）**
-
-- `App.vue` 的 `init()` 在连上后发现所有端点都没有 `api_key` → `ElMessage.warning` + 跳设置页「连接」tab，用户需要自己切到「模型」tab。
-- CLI 有完整 `ConfigWizard`，桌面端没有独立凭据向导。
-- 之所以没直接做：这一版需求聚焦 2.0 连接与业务语义重写；独立向导要抽 `ApiKeyForm` 组件并新增凭据屏。
-
-**最小下一步**
-
-把「模型」里的端点 API Key 表单抽成组件，设置页与凭据屏共用；`App.vue` 优先级链加一格（设置页 → setup(unset) → 状态屏 → 凭据屏 → guide/main），并保持「用户在设置页自救时不被弹走」的守卫。
-
----
-
-## 3. 连接配置 helper 没有从 2.0 sdk 共享
-
-**现状（事实）**
-
-- 当前 2.0 `agents/packages/sdk` 没有 connection-settings helper；CLI 的规则分散在 `cli/src/server-address.ts`、`cli/src/connect-plan.ts`、`cli/src/local-memory.ts`。
-- 桌面端在 `packages/shared/src/address.ts` 与 `packages/main/src/connection/settings.ts` 复刻了地址归一化与 `connection.json` 校验（形状与 CLI 一致：`mode` / `url` / `token`，本机令牌走 sdk 的 `localToken` / `localHostOf`）。这是跨仓的第二份实现，存在漂移风险。
-- 之所以没改 sdk：本任务只允许改 `desktop/`。
-
-**最小下一步**
-
-在 `agents/packages/sdk` 抽出共享的连接设置 helper（路径可参数化、`0600` 原子写、地址归一化、读失败返回 `null`），CLI 与桌面端都改用它，然后删除桌面端这份。
-
----
-
-## 4. 面板与文档还未同步
-
-**现状（事实）**
-
-- `desktop/docs/zh/*.md`（desktop-design / getting-started / electron-setup / cdp-debug）与 `docs/en/*` 仍是 1.x 架构描述；本次只更新了 `AGENTS.md`、`README.md`、`README.zh.md`、`TODO.md`。
-- 仓库口径要求文档改动同步到 website 前另议，本次未动 website。
-
-**最小下一步**
-
-按 2.0 架构重写 `desktop/docs/zh|en`，再另行决定 website 同步。
-
----
-
-## 5. 未做的可选能力
-
-**现状（事实）**
-
-- 没有做消息附件/图片粘贴上传（`asset.upload` 路由已存在但界面未接）；会话转录里服务端带 `asset` section 的消息目前渲染为 `[附件 #n]`。
-- 没有做工作区 `workspace.files` 的 `@` 补全。
-- 没有在界面暴露 `upgrades.upgrade`（宿主升级）与 `search.messages` / `search.sessions`。
-- 这些不在本次重写验收清单里，因此未接界面；需要的路由在 2.0 sdk 中已存在。
-
-**最小下一步**
-
-按产品优先级逐项接入 `apis/index.ts` 与界面，先补消息附件与 `@` 补全，再考虑升级与检索入口。
+1. **agents 仓库的最小宿主改动**（已改源码并在本机构建 `sdk`/`host`，但未提交、未推送，等仓主统一提交）：`form.pending`、`session.context`、`mcp.servers.status`、`mcp.servers.test`、`AsyncTasks` 结束通知、`HOST_ERROR_CODES` 三条 MCP 错误码；未动 sqlite-store/docs/dev-docs/TRD/CHANGELOG（如需 CHANGELOG 条目由仓主补或告知后加在末尾）。
+2. **连接配置 helper 下沉 sdk**：仍待跨仓另议（见第 0 节）。
+3. **agent 计划可视化**：暂缓，作为将来内置 TODO 插件的候选。
+4. **website 文档同步**：按仓库口径另议，本批未动。
+5. **旧 TODO 中的可选能力**：尚未接界面（本次未要求）：`asset.list` 会话素材管理页、`workspace.files` 之外的附件类型（非图片文件粘贴/拖拽）、`session.history` 增量历史分页、消息级搜索跳转定位到具体消息（目前只打开会话）。原因：不在本批验收范围，路由已存在。
