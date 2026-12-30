@@ -20,9 +20,7 @@ function isHandoffForm(form: FormRequest): boolean {
   return mode.enum.includes("self") && mode.enum.includes("summary") && mode.enum.includes("no");
 }
 
-function noticeTitle(level: string, code: string): string {
-  if (code === "async-task-finished") return "异步任务结束";
-  if (code === "async-task-failed") return "异步任务失败";
+function noticeTitle(level: string): string {
   if (level === "error") return "失败通知";
   if (level === "warning") return "警告通知";
   if (level === "success") return "完成通知";
@@ -101,7 +99,7 @@ export const useAttentionStore = defineStore("attention", {
             kind: "notice",
             session_id: sessionId,
             ...(nameOf(sessionId) === undefined ? {} : { session_name: nameOf(sessionId) }),
-            title: noticeTitle(notice.level, notice.code),
+            title: noticeTitle(notice.level),
             detail: notice.message,
             level: notice.level,
             created_at: notice.created_at,
