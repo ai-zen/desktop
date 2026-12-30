@@ -10,6 +10,9 @@
         <el-tab-pane label="连接" name="connection">
           <ConnectionSection />
         </el-tab-pane>
+        <el-tab-pane label="宿主" name="host">
+          <HostSection />
+        </el-tab-pane>
         <el-tab-pane label="通用" name="general">
           <GeneralSection />
         </el-tab-pane>
@@ -28,6 +31,9 @@
         <el-tab-pane label="凭据" name="credentials">
           <CredentialsSection />
         </el-tab-pane>
+        <el-tab-pane label="定时" name="schedules">
+          <SchedulesSection />
+        </el-tab-pane>
       </el-tabs>
     </div>
   </div>
@@ -44,6 +50,7 @@ import AgentsSection from "./AgentsSection.vue";
 import McpSection from "./McpSection.vue";
 import PluginsSection from "./PluginsSection.vue";
 import CredentialsSection from "./CredentialsSection.vue";
+import SchedulesSection from "./SchedulesSection.vue";
 import { useUiStore } from "../../stores/ui.js";
 import { useWorkspaceStore } from "../../stores/workspace.js";
 

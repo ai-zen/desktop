@@ -1,16 +1,33 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  Notification,
+  Tray,
+} from "electron";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type {
+  AttentionItem,
   ConnectionSettings,
   HostInvokeResult,
   HostProcedureKind,
   HostSubscriptionEvent,
 } from "@ai-zen/desktop-shared";
-import { CONNECTION_STATE_CHANNEL, HOST_EVENT_CHANNEL } from "@ai-zen/desktop-shared";
+import {
+  ATTENTION_OPEN_CHANNEL,
+  CONNECTION_STATE_CHANNEL,
+  HOST_EVENT_CHANNEL,
+  MINI_FOCUS_CHANNEL,
+} from "@ai-zen/desktop-shared";
 
-import { AI_ZEN_DIR } from "./config.js";
+import { AI_ZEN_DIR, HOST_PATHS } from "./config.js";
 import { ConnectionController } from "./connection/controller.js";
 import { readSettingsFor, writeSettingsFor } from "./connection/settings.js";
 import {
@@ -44,7 +61,13 @@ export class DesktopApp {
   });
 
   private mainWindow: BrowserWindow | null = null;
+  private miniWindow: BrowserWindow | null = null;
+  private tray: Tray | null = null;
   private lastSelectedDir: string | null = null;
+  private activeSession: { session_id: string; name: string } | null = null;
+  private attentionItems: AttentionItem[] = [];
+  private attentionSeeded = false;
+  private readonly notifiedAttention = new Set<string>();
 
   async start(): Promise<void> {
     await app.whenReady();
@@ -54,6 +77,8 @@ export class DesktopApp {
 
     this.registerIpc();
     this.createMainWindow();
+    this.createTray();
+    this.registerShortcut();
 
     void this.connection.start().catch((error: unknown) => {
       console.error(`连接启动失败：${String(error)}`);
@@ -61,11 +86,15 @@ export class DesktopApp {
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) this.createMainWindow();
+      this.showMainWindow();
     });
     app.on("window-all-closed", () => {
       if (process.platform !== "darwin") app.quit();
     });
     app.on("will-quit", () => {
+      globalShortcut.unregisterAll();
+      this.tray?.destroy();
+      this.tray = null;
       this.connection.dispose();
     });
   }
@@ -78,7 +107,21 @@ export class DesktopApp {
     this.mainWindow?.webContents.send(HOST_EVENT_CHANNEL, event);
   }
 
-  private createMainWindow(): void {
+  private notifyAttention(item: AttentionItem): void {
+    if (!Notification.isSupported()) return;
+    try {
+      const notification = new Notification({
+        title: `AI-Zen · ${item.title}`,
+        body: item.session_name ? `${item.session_name}：${item.detail}` : item.detail,
+      });
+      notification.on("click", () => this.openAttention(item));
+      notification.show();
+    } catch (error) {
+      console.error(`发送系统通知失败：${String(error)}`);
+    }
+  }
+
+  private createMainWindow(): BrowserWindow {
     const win = new BrowserWindow({
       width: 1200,
       height: 800,
@@ -108,9 +151,164 @@ export class DesktopApp {
     win.on("closed", () => {
       if (this.mainWindow === win) this.mainWindow = null;
     });
+    return win;
+  }
+
+  private showMainWindow(): void {
+    const win = this.mainWindow ?? this.createMainWindow();
+    if (win === null) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  private createTray(): void {
+    try {
+      const icon = nativeImage.createFromDataURL(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAANElEQVR4nGNgGLTAounbf2RMtkaSDCKkmaAhFBlArGachgwDAwY+Fog1BK9mfAYRrZHuAAAQViygpKFbQAAAAABJRU5ErkJggg==",
+      );
+      this.tray = new Tray(icon);
+      this.tray.on("click", () => this.showMainWindow());
+      this.updateTray();
+    } catch (error) {
+      console.error(`创建托盘失败：${String(error)}`);
+    }
+  }
+
+  private updateTray(): void {
+    const count = this.attentionItems.filter((item) => item.silent !== true).length;
+    if (this.tray !== null) {
+      this.tray.setToolTip(count > 0 ? `AI-Zen Desktop · 需要你 ${count} 项` : "AI-Zen Desktop");
+      const items = this.attentionItems.slice(0, 12);
+      this.tray.setContextMenu(
+        Menu.buildFromTemplate([
+          ...items.map((item) => ({
+            label: `${item.title}：${item.detail}`.slice(0, 80),
+            click: () => this.openAttention(item),
+          })),
+          ...(items.length > 0 ? [{ type: "separator" as const }] : []),
+          { label: "打开主窗口", click: () => this.showMainWindow() },
+          { label: "快速提问", click: () => this.showMiniWindow() },
+          { type: "separator" },
+          { label: "退出", click: () => app.quit() },
+        ]),
+      );
+    }
+    if (typeof app.setBadgeCount === "function") {
+      try {
+        app.setBadgeCount(count);
+      } catch {
+        // badge count is not supported on every desktop environment
+      }
+    }
+  }
+
+  private openAttention(item: AttentionItem): void {
+    this.showMainWindow();
+    if (item.session_id !== null) {
+      this.mainWindow?.webContents.send(ATTENTION_OPEN_CHANNEL, { session_id: item.session_id });
+    }
+  }
+
+  private registerShortcut(): void {
+    try {
+      const registered = globalShortcut.register("CommandOrControl+Shift+Space", () => {
+        this.toggleMiniWindow();
+      });
+      if (!registered) console.warn("全局快捷键 CommandOrControl+Shift+Space 注册失败（可能被占用）");
+    } catch (error) {
+      console.error(`注册全局快捷键失败：${String(error)}`);
+    }
+  }
+
+  private toggleMiniWindow(): void {
+    if (this.miniWindow !== null && this.miniWindow.isVisible()) {
+      this.miniWindow.hide();
+      return;
+    }
+    this.showMiniWindow();
+  }
+
+  private showMiniWindow(): void {
+    const win = this.miniWindow ?? this.createMiniWindow();
+    if (win === null) return;
+    win.center();
+    win.show();
+    win.focus();
+    win.webContents.send(MINI_FOCUS_CHANNEL);
+  }
+
+  private createMiniWindow(): BrowserWindow | null {
+    const win = new BrowserWindow({
+      width: 520,
+      height: 190,
+      frame: false,
+      resizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      backgroundColor: "#1b1b1f",
+      webPreferences: {
+        preload: join(__dirname, "preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    this.miniWindow = win;
+    if (process.env.NODE_ENV === "development") {
+      void win.loadURL("http://localhost:5173/?mini=1");
+    } else {
+      void win.loadFile(join(__dirname, "static", "index.html"), { query: { mini: "1" } });
+    }
+    win.on("blur", () => {
+      if (!win.isDestroyed() && win.isVisible()) win.hide();
+    });
+    win.on("closed", () => {
+      if (this.miniWindow === win) this.miniWindow = null;
+    });
+    return win;
   }
 
   private registerIpc(): void {
+    ipcMain.handle("app:info", () => ({
+      data_root: AI_ZEN_DIR,
+      memory_file: HOST_PATHS.memoryFile,
+      database_file: HOST_PATHS.databaseFile,
+      host_log: join(HOST_PATHS.logs, "app.log"),
+      host_file: HOST_PATHS.hostFile,
+    }));
+
+    ipcMain.handle("attention:update", (_event, items: AttentionItem[]) => {
+      if (!Array.isArray(items)) return;
+      const incoming = items.filter((item) => typeof item?.id === "string");
+      const fresh = incoming.filter(
+        (item) => item.silent !== true && !this.notifiedAttention.has(item.id),
+      );
+      for (const item of incoming) {
+        if (item.silent === true) continue;
+        this.notifiedAttention.add(item.id);
+      }
+      this.attentionItems = incoming;
+      const currentIds = new Set(incoming.map((item) => item.id));
+      for (const id of [...this.notifiedAttention]) {
+        if (!currentIds.has(id)) this.notifiedAttention.delete(id);
+      }
+      this.updateTray();
+      if (!this.attentionSeeded) {
+        this.attentionSeeded = true;
+        return;
+      }
+      for (const item of fresh) this.notifyAttention(item);
+    });
+
+    ipcMain.handle("mini:context", () => this.activeSession);
+    ipcMain.on("mini:setActive", (_event, session_id: string, name: string) => {
+      this.activeSession = session_id === "" ? null : { session_id, name };
+    });
+    ipcMain.on("mini:hide", () => {
+      this.miniWindow?.hide();
+    });
+
     ipcMain.handle("connection:get", () => this.connection.get());
     ipcMain.handle("connection:save", (_event, settings: ConnectionSettings) =>
       this.connection.save(settings),

@@ -17,6 +17,9 @@
         </div>
 
         <div class="header-actions">
+          <el-button size="small" plain @click="togglePanel('lineage')">血缘</el-button>
+          <el-button size="small" plain @click="togglePanel('usage')">用量</el-button>
+          <el-button size="small" plain @click="togglePanel('context')">上下文</el-button>
           <el-button
             v-if="chatStore.handingOff"
             size="small"
@@ -53,6 +56,40 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
+        </div>
+      </div>
+
+      <div v-if="sidePanel !== null" class="side-panel">
+        <div class="side-panel-head">
+          <div class="side-panel-tabs">
+            <el-button
+              size="small"
+              :type="sidePanel === 'lineage' ? 'primary' : 'default'"
+              @click="sidePanel = 'lineage'"
+            >
+              血缘
+            </el-button>
+            <el-button
+              size="small"
+              :type="sidePanel === 'usage' ? 'primary' : 'default'"
+              @click="sidePanel = 'usage'"
+            >
+              用量
+            </el-button>
+            <el-button
+              size="small"
+              :type="sidePanel === 'context' ? 'primary' : 'default'"
+              @click="sidePanel = 'context'"
+            >
+              上下文
+            </el-button>
+          </div>
+          <el-button text size="small" :icon="Close" @click="sidePanel = null" />
+        </div>
+        <div class="side-panel-body">
+          <LineagePanel v-if="sidePanel === 'lineage'" @open="openChildSession" />
+          <UsagePanel v-else-if="sidePanel === 'usage'" />
+          <ContextPanel v-else-if="sidePanel === 'context'" />
         </div>
       </div>
 
@@ -177,6 +214,15 @@
 
           <el-button
             size="small"
+            :icon="Paperclip"
+            plain
+            :disabled="!chatStore.alive || chatStore.handingOff"
+            @click="pickFiles"
+          >
+            图片
+          </el-button>
+          <el-button
+            size="small"
             :type="chatStore.inputPaused ? 'warning' : 'default'"
             plain
             :disabled="!chatStore.alive"
@@ -210,13 +256,50 @@
           <el-button type="primary" size="small" :loading="waking" @click="wake">唤醒</el-button>
         </div>
 
+        <div v-if="mentionVisible" class="mention-menu">
+          <div v-if="mentionScanning" class="mention-hint">正在读取工作空间文件…</div>
+          <template v-else>
+            <div
+              v-for="(entry, index) in mentionMatches"
+              :key="entry.path"
+              class="mention-item"
+              :class="{ 'is-active': index === mentionIndex }"
+              @mousedown.prevent="selectMention(index)"
+            >
+              <span class="mention-path">@{{ entry.path }}</span>
+            </div>
+          </template>
+        </div>
+
+        <div v-if="pendingAttachments.length > 0" class="attachment-strip">
+          <div v-for="attachment in pendingAttachments" :key="attachment.key" class="attachment-chip">
+            <img :src="previewOfAttachment(attachment)" class="attachment-thumb" :alt="attachment.name" />
+            <span class="attachment-name">{{ attachment.name }}</span>
+            <el-button text size="small" :icon="Close" @click="removeAttachment(attachment.key)" />
+          </div>
+        </div>
+
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept="image/*"
+          multiple
+          class="file-input"
+          @change="onFilesPicked"
+        />
+
         <el-input
+          ref="inputRef"
           v-model="inputText"
           type="textarea"
           :rows="3"
           :placeholder="inputPlaceholder"
           :disabled="!chatStore.alive || chatStore.handingOff"
           @keydown="onInputKeydown"
+          @keyup="onComposerKeyup"
+          @input="onComposerInput"
+          @click="onComposerClick"
+          @paste="onInputPaste"
           resize="none"
           class="chat-input"
         />
@@ -244,7 +327,8 @@
             <el-button
               type="primary"
               :icon="Promotion"
-              :disabled="!canSend"
+              :loading="sending"
+              :disabled="!canSend || sending"
               @click="handleSend"
             >
               发送
@@ -257,14 +341,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ChatDotRound, MoreFilled, Promotion, VideoPause } from "@element-plus/icons-vue";
+import {
+  ChatDotRound,
+  Close,
+  MoreFilled,
+  Paperclip,
+  Promotion,
+  VideoPause,
+} from "@element-plus/icons-vue";
 
 import MessageBubble from "./MessageBubble.vue";
 import FormPrompt from "./FormPrompt.vue";
+import LineagePanel from "./LineagePanel.vue";
+import UsagePanel from "./UsagePanel.vue";
+import ContextPanel from "./ContextPanel.vue";
 import { errorText } from "../../apis/host.js";
-import { sessionApi } from "../../apis/index.js";
+import { assetApi, sessionApi, workspaceApi } from "../../apis/index.js";
+import { MAX_ASSET_BYTES, assetDataUrl } from "../../lib/formatting.js";
+import {
+  extractMention,
+  mentionInsertText,
+  rankPaths,
+  type Mention,
+} from "../../lib/mention.js";
 import {
   autoHandoffOf,
   effortLabel,
@@ -276,6 +377,7 @@ import {
 import type { Message } from "../../lib/sessionMirror.js";
 import { useUiStore } from "../../stores/ui.js";
 import { useSessionsStore } from "../../stores/sessions.js";
+import { useWorkspaceStore } from "../../stores/workspace.js";
 import { useChatStore } from "../../stores/chat.js";
 import { useMessageWindow } from "../../composables/useMessageWindow.js";
 import { useAutoScroll } from "../../composables/useAutoScroll.js";
@@ -287,13 +389,56 @@ const LOAD_OLDER_TOP = 120;
 
 const uiStore = useUiStore();
 const sessionsStore = useSessionsStore();
+const workspaceStore = useWorkspaceStore();
 const chatStore = useChatStore();
+const sidePanel = ref<"lineage" | "usage" | "context" | null>(null);
+
+interface TextareaInput {
+  textarea?: HTMLTextAreaElement;
+  focus: () => void;
+}
+
+interface PendingAttachment {
+  key: string;
+  name: string;
+  mime: string;
+  size: number;
+  base64: string;
+}
+
+interface FileEntry {
+  path: string;
+}
 
 const inputText = ref("");
+const inputRef = ref<TextareaInput | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const messagesRef = ref<HTMLElement | null>(null);
 const formSubmitting = ref(false);
 const waking = ref(false);
+const sending = ref(false);
+const pendingAttachments = ref<PendingAttachment[]>([]);
 const scroller = () => messagesRef.value;
+
+const mention = ref<Mention | null>(null);
+const mentionDismissed = ref(false);
+const mentionFiles = ref<FileEntry[] | null>(null);
+const mentionIndex = ref(0);
+let mentionLoading = false;
+let mentionLoadSeq = 0;
+
+const mentionMatches = computed(() => {
+  const active = mention.value;
+  if (active === null || mentionFiles.value === null) return [];
+  return rankPaths(active.query, mentionFiles.value);
+});
+const mentionScanning = computed(() => mention.value !== null && mentionFiles.value === null);
+const mentionVisible = computed(
+  () =>
+    mention.value !== null &&
+    !mentionDismissed.value &&
+    (mentionScanning.value || mentionMatches.value.length > 0),
+);
 
 const activeId = computed(() => chatStore.activeSessionId);
 const visibleMessages = computed<Message[]>(() => chatStore.messages.filter((m) => !m.hidden));
@@ -350,7 +495,7 @@ const canSend = computed(
     chatStore.alive &&
     !chatStore.handingOff &&
     !chatStore.inputPaused &&
-    inputText.value.trim() !== "",
+    (inputText.value.trim() !== "" || pendingAttachments.value.length > 0),
 );
 
 const inputPlaceholder = computed(() => {
@@ -382,8 +527,18 @@ watch(
   () => {
     resetToTail();
     alignToBottom();
+    pendingAttachments.value = [];
+    resetMentionFiles();
+    inputText.value = "";
   },
   { immediate: true },
+);
+
+watch(
+  () => chatStore.view?.workspace_id,
+  () => {
+    resetMentionFiles();
+  },
 );
 
 watch(
@@ -424,14 +579,217 @@ onUnmounted(() => {
 
 async function handleSend() {
   const text = inputText.value.trim();
-  if (text === "" || !canSend.value) return;
+  const attachments = [...pendingAttachments.value];
+  if ((text === "" && attachments.length === 0) || !canSend.value || sending.value) return;
+  sending.value = true;
   try {
-    await chatStore.send(text);
+    const uploadedIds: string[] = [];
+    const uploadedKeys = new Set<string>();
+    for (const attachment of attachments) {
+      try {
+        const { asset } = await assetApi.upload({
+          name: attachment.name,
+          mime: attachment.mime,
+          base64: attachment.base64,
+          session_id: chatStore.activeSessionId,
+        });
+        uploadedIds.push(asset.id);
+        uploadedKeys.add(attachment.key);
+      } catch (error) {
+        ElMessage.error(`上传「${attachment.name}」失败：${errorText(error)}`);
+      }
+    }
+    if (text === "" && uploadedIds.length === 0) return;
+    await chatStore.send(text, { asset_ids: uploadedIds });
     if (inputText.value.trim() === text) inputText.value = "";
+    pendingAttachments.value = pendingAttachments.value.filter(
+      (attachment) => !uploadedKeys.has(attachment.key),
+    );
     scrollToBottom();
   } catch (error) {
     ElMessage.error(`发送失败：${errorText(error)}`);
+  } finally {
+    sending.value = false;
   }
+}
+
+function togglePanel(panel: "lineage" | "usage" | "context") {
+  sidePanel.value = sidePanel.value === panel ? null : panel;
+}
+
+async function openChildSession(sessionId: string) {
+  const session = sessionsStore.byId[sessionId];
+  if (session === undefined) {
+    ElMessage.error("该会话已不存在");
+    return;
+  }
+  workspaceStore.setActive(session.workspace_id);
+  try {
+    await chatStore.openSession(session.id);
+  } catch (error) {
+    ElMessage.error(`打开会话失败：${errorText(error)}`);
+  }
+}
+
+function previewOfAttachment(attachment: PendingAttachment): string {
+  return assetDataUrl(attachment.mime, attachment.base64);
+}
+
+function pickFiles() {
+  fileInputRef.value?.click();
+}
+
+let attachmentSequence = 0;
+
+function addImageFiles(files: readonly File[]): Promise<void> {
+  const jobs = files.map(async (file) => {
+    if (!file.type.startsWith("image/")) {
+      ElMessage.warning(`「${file.name || "剪贴板图片"}」不是图片，已忽略`);
+      return;
+    }
+    if (file.size > MAX_ASSET_BYTES) {
+      ElMessage.warning(`「${file.name || "图片"}」超过 4MB 上限，已忽略`);
+      return;
+    }
+    const base64 = await readBase64(file);
+    const key = `att-${Date.now()}-${++attachmentSequence}`;
+    pendingAttachments.value = [
+      ...pendingAttachments.value,
+      {
+        key,
+        name: file.name === "" ? `pasted-${attachmentSequence}.png` : file.name,
+        mime: file.type,
+        size: file.size,
+        base64,
+      },
+    ];
+  });
+  return Promise.all(jobs).then(() => undefined);
+}
+
+function readBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function onFilesPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  await addImageFiles(files);
+}
+
+async function onInputPaste(event: ClipboardEvent) {
+  const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
+    file.type.startsWith("image/"),
+  );
+  if (files.length === 0) return;
+  event.preventDefault();
+  await addImageFiles(files);
+}
+
+function removeAttachment(key: string) {
+  pendingAttachments.value = pendingAttachments.value.filter((attachment) => attachment.key !== key);
+}
+
+function resetMentionFiles() {
+  mentionLoadSeq += 1;
+  mentionLoading = false;
+  mentionFiles.value = null;
+  mention.value = null;
+  mentionDismissed.value = false;
+  mentionIndex.value = 0;
+}
+
+async function loadMentionFiles() {
+  const workspaceId = chatStore.view?.workspace_id;
+  if (workspaceId === undefined) {
+    mentionFiles.value = [];
+    return;
+  }
+  const seq = ++mentionLoadSeq;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    let listed: { state: "scanning" | "ready"; files: string[] };
+    try {
+      listed = await workspaceApi.files(workspaceId);
+    } catch (error) {
+      console.warn(`无法读取工作空间文件：${errorText(error)}`);
+      if (seq === mentionLoadSeq) mentionFiles.value = [];
+      return;
+    }
+    if (seq !== mentionLoadSeq) return;
+    if (listed.state === "ready") {
+      mentionFiles.value = listed.files.map((path) => ({ path }));
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+  }
+  if (seq === mentionLoadSeq) mentionFiles.value = [];
+}
+
+function syncMentionFromDom() {
+  if (inputRef.value?.textarea === undefined) return;
+  const cursor = inputRef.value.textarea.selectionStart ?? inputText.value.length;
+  const found = extractMention(inputText.value, cursor);
+  mention.value = found;
+  mentionIndex.value = 0;
+  if (found === null) return;
+  if (mentionFiles.value === null && !mentionLoading) {
+    mentionLoading = true;
+    void loadMentionFiles().finally(() => {
+      mentionLoading = false;
+    });
+  }
+}
+
+function onComposerInput() {
+  mentionDismissed.value = false;
+  void nextTick(syncMentionFromDom);
+}
+
+function onComposerKeyup(event: KeyboardEvent) {
+  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    mentionDismissed.value = false;
+    syncMentionFromDom();
+  }
+}
+
+function onComposerClick() {
+  mentionDismissed.value = false;
+  syncMentionFromDom();
+}
+
+function moveMention(step: number) {
+  const count = mentionMatches.value.length;
+  if (count === 0) return;
+  mentionIndex.value = (mentionIndex.value + step + count) % count;
+}
+
+function selectMention(index: number) {
+  const active = mention.value;
+  const entries = mentionMatches.value;
+  if (active === null || entries.length === 0) return;
+  const entry = entries[Math.max(0, Math.min(index, entries.length - 1))];
+  if (entry === undefined) return;
+  const insert = mentionInsertText(entry.path);
+  inputText.value = inputText.value.slice(0, active.start) + insert + inputText.value.slice(active.end);
+  mention.value = null;
+  mentionDismissed.value = true;
+  mentionIndex.value = 0;
+  const caret = active.start + insert.length;
+  void nextTick(() => {
+    const el = inputRef.value?.textarea;
+    el?.focus();
+    el?.setSelectionRange(caret, caret);
+  });
 }
 
 async function stop() {
@@ -665,6 +1023,23 @@ function isDialogCancel(error: unknown): boolean {
 }
 
 function onInputKeydown(event: KeyboardEvent) {
+  if (mentionVisible.value) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveMention(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if ((event.key === "Enter" || event.key === "Tab") && mentionMatches.value.length > 0) {
+      event.preventDefault();
+      selectMention(mentionIndex.value);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      mentionDismissed.value = true;
+      return;
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     void handleSend();
@@ -714,6 +1089,7 @@ function previewOf(entry: { content: string | unknown[] }): string {
 <style lang="scss" scoped>
 .chat-panel {
   flex: 1;
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -770,6 +1146,39 @@ function previewOf(entry: { content: string | unknown[] }): string {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+.side-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--el-bg-color);
+  border-left: 1px solid var(--el-border-color);
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.side-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.side-panel-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.side-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
 }
 
 .notice-bar {
@@ -939,6 +1348,76 @@ function previewOf(entry: { content: string | unknown[] }): string {
   .thinking-select {
     width: 170px;
   }
+}
+
+.file-input {
+  display: none;
+}
+
+.mention-menu {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+  padding: 4px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-bg-color);
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.mention-item {
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover,
+  &.is-active {
+    background: rgba(var(--el-color-primary-rgb), 0.12);
+    color: var(--el-color-primary);
+  }
+}
+
+.mention-path {
+  font-family: monospace;
+}
+
+.mention-hint {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.attachment-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 4px 6px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+}
+
+.attachment-thumb {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.attachment-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wake-bar {

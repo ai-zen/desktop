@@ -11,21 +11,8 @@ function contentText(content: AgentNS.MessageContent | undefined): string {
   if (content === undefined || content === null) return "";
   if (typeof content === "string") return content;
   let out = "";
-  let imageCount = 0;
-  let afterImage = false;
   for (const section of content) {
-    if (section.type === "text") {
-      if (afterImage && section.text.length > 0) out += "\n";
-      out += section.text;
-      afterImage = false;
-      continue;
-    }
-    if (section.type === "asset") {
-      imageCount += 1;
-      const label = `[附件 #${imageCount}]`;
-      out += out.length === 0 ? label : `\n${label}`;
-      afterImage = true;
-    }
+    if (section.type === "text") out += section.text;
   }
   return out;
 }
@@ -500,10 +487,12 @@ function formatDateTime(at: number): string {
 export function inboxPreview(entry: {
   content: string | unknown[];
 }): string {
-  const text =
-    typeof entry.content === "string"
-      ? entry.content
-      : contentText(entry.content as AgentNS.MessageContent);
+  const content = entry.content as AgentNS.MessageContent;
+  const text = typeof content === "string" ? content : contentText(content);
   const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed === "" && typeof content !== "string") {
+    const images = content.filter((section) => section.type === "asset").length;
+    if (images > 0) return `[图片 × ${images}]`;
+  }
   return collapsed.length > 120 ? `${collapsed.slice(0, 120)}…` : collapsed;
 }

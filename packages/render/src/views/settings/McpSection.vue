@@ -36,9 +36,21 @@
       <div class="row-main">
         <el-tag size="small" type="info">{{ row.scope }}</el-tag>
         <span class="mono">{{ row.server.id }}</span>
+        <el-tag size="small" :type="stateTagType(row.state)">
+          {{ stateLabel(row.state) }}
+        </el-tag>
+        <el-tag v-if="needsKey(row.server)" size="small" type="warning">需要 Key</el-tag>
         <span class="muted">{{ describe(row.server) }}</span>
       </div>
       <div class="row-actions">
+        <el-button
+          size="small"
+          :loading="testingId === `${row.scope}:${row.server.id}`"
+          :disabled="row.server.disabled === true"
+          @click="testServer(row)"
+        >
+          测试连接
+        </el-button>
         <el-button size="small" :disabled="!writable(row.scope)" @click="openEdit(row)">编辑</el-button>
         <el-button
           size="small"
@@ -69,12 +81,13 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import type { McpLayer, McpServer } from "@ai-zen/agents-sdk";
 
 import { errorText } from "../../apis/host.js";
-import { mcpApi } from "../../apis/index.js";
+import { mcpApi, type McpConnectionState } from "../../apis/index.js";
 import { useWorkspaceStore } from "../../stores/workspace.js";
 
 interface ServerRow {
   scope: McpLayer;
   server: McpServer;
+  state: McpConnectionState;
 }
 
 const workspaceStore = useWorkspaceStore();
@@ -82,6 +95,7 @@ const workspaceId = ref(workspaceStore.activeWorkspaceId);
 const scope = ref<McpLayer>("user");
 const servers = ref<ServerRow[]>([]);
 const unavailable = ref(false);
+const testingId = ref("");
 
 const dialog = reactive({
   open: false,
@@ -102,13 +116,53 @@ function describe(server: McpServer): string {
   return server.url ?? "";
 }
 
+function stateLabel(state: McpConnectionState): string {
+  if (state === "connected") return "已连接";
+  if (state === "connecting") return "连接中";
+  if (state === "error") return "错误";
+  return "未连接";
+}
+
+function stateTagType(state: McpConnectionState): "success" | "warning" | "danger" | "info" {
+  if (state === "connected") return "success";
+  if (state === "connecting") return "warning";
+  if (state === "error") return "danger";
+  return "info";
+}
+
+function needsKey(server: McpServer): boolean {
+  const entries = [
+    ...Object.entries(server.env ?? {}),
+    ...Object.entries(server.headers ?? {}),
+  ];
+  return entries.some(([key, value]) => /(API_KEY|TOKEN|SECRET|PASSWORD)/i.test(key) && value.trim() === "");
+}
+
+async function testServer(row: ServerRow) {
+  if (workspaceId.value === "") return;
+  const id = `${row.scope}:${row.server.id}`;
+  testingId.value = id;
+  try {
+    const result = await mcpApi.test(workspaceId.value, row.server.id);
+    ElMessage.success(
+      `已连接 ${result.server_id}：工具 ${result.tools} · 资源 ${result.resources} · 技能 ${result.skills}`,
+    );
+    await load();
+  } catch (error) {
+    ElMessage.error(`测试连接失败：${errorText(error)}`);
+    await load();
+  } finally {
+    testingId.value = "";
+  }
+}
+
 async function load() {
   if (workspaceId.value === "") {
     servers.value = [];
     return;
   }
   try {
-    const result = await mcpApi.list(workspaceId.value);
+    const result = await mcpApi.status(workspaceId.value);
     servers.value = result.servers;
     unavailable.value = false;
   } catch {

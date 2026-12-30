@@ -26,6 +26,18 @@
       class="notice"
     />
 
+    <div class="sub-head">端点 API Key 状态</div>
+    <div v-for="endpoint in uiStore.endpoints" :key="endpoint.id" class="card-row">
+      <div class="row-main">
+        <span class="mono">{{ endpoint.id }}</span>
+        <span v-if="endpoint.name" class="muted">{{ endpoint.name }}</span>
+        <el-tag size="small" :type="(endpoint.api_key ?? '').trim() !== '' ? 'success' : 'warning'">
+          {{ (endpoint.api_key ?? '').trim() !== '' ? "已配置" : "需要 Key" }}
+        </el-tag>
+      </div>
+    </div>
+
+    <div class="sub-head">宿主访问令牌</div>
     <div v-for="credential in credentials" :key="credential.id" class="card-row">
       <div class="row-main">
         <span class="mono">{{ credential.id }}</span>
@@ -53,7 +65,10 @@ import { ElMessage } from "element-plus";
 
 import { errorText } from "../../apis/host.js";
 import { credentialsApi } from "../../apis/index.js";
+import { useUiStore } from "../../stores/ui.js";
 import type { CredentialRow } from "@ai-zen/agents-sdk";
+
+const uiStore = useUiStore();
 
 const credentials = ref<CredentialRow[]>([]);
 const note = ref("");
@@ -98,6 +113,12 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.sub-head {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .section-actions {
   display: flex;
   align-items: center;

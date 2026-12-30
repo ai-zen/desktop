@@ -4,12 +4,14 @@
     <el-container class="main-area">
       <ChatPanel />
     </el-container>
+    <CommandPalette />
   </el-container>
 </template>
 
 <script setup lang="ts">
 import Sidebar from "./Sidebar.vue";
 import ChatPanel from "./ChatPanel.vue";
+import CommandPalette from "./CommandPalette.vue";
 </script>
 
 <style lang="scss" scoped>

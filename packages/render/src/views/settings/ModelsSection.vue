@@ -19,22 +19,28 @@
       </div>
 
       <div v-for="endpoint in endpoints" :key="endpoint.id" class="card-row">
-        <div class="row-grid">
-          <el-input v-model="endpointDraft[endpoint.id]!.name" size="small" placeholder="名称" />
-          <el-input v-model="endpointDraft[endpoint.id]!.base_url" size="small" placeholder="base_url" />
-          <el-input
-            v-model="endpointDraft[endpoint.id]!.api_key"
-            size="small"
-            type="password"
-            show-password
-            placeholder="api_key"
+        <div class="endpoint-row">
+          <EndpointFields
+            :model-value="endpointDraft[endpoint.id] ?? { name: '', base_url: '', api_key: '' }"
+            @update:model-value="endpointDraft[endpoint.id] = $event"
           />
           <div class="row-actions">
             <el-button size="small" type="primary" @click="saveEndpoint(endpoint)">保存</el-button>
             <el-button size="small" type="danger" plain @click="deleteEndpoint(endpoint)">删除</el-button>
           </div>
         </div>
-        <div class="row-note">id: {{ endpoint.id }}</div>
+        <div class="row-note">
+          id: {{ endpoint.id }}
+          <el-tag
+            v-if="(endpointDraft[endpoint.id]?.api_key ?? '').trim() !== ''"
+            size="small"
+            type="success"
+            class="key-tag"
+          >
+            已配置 Key
+          </el-tag>
+          <el-tag v-else size="small" type="warning" class="key-tag">需要 Key</el-tag>
+        </div>
       </div>
 
       <div class="sub-head">
@@ -80,10 +86,8 @@
     <el-dialog v-model="endpointCreateOpen" title="新增端点" width="480px">
       <el-form label-width="90px">
         <el-form-item label="id"><el-input v-model="endpointCreate.id" /></el-form-item>
-        <el-form-item label="名称"><el-input v-model="endpointCreate.name" /></el-form-item>
-        <el-form-item label="base_url"><el-input v-model="endpointCreate.base_url" /></el-form-item>
-        <el-form-item label="api_key">
-          <el-input v-model="endpointCreate.api_key" type="password" show-password />
+        <el-form-item label="端点">
+          <EndpointFields v-model="endpointCreate" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -174,7 +178,12 @@ function openEndpointCreate() {
 
 async function createEndpoint() {
   try {
-    await modelsApi.endpoints.create({ ...endpointCreate });
+    await modelsApi.endpoints.create({
+      id: endpointCreate.id,
+      name: endpointCreate.name,
+      base_url: endpointCreate.base_url,
+      api_key: endpointCreate.api_key,
+    });
     endpointCreateOpen.value = false;
     ElMessage.success("端点已创建");
     await load();
@@ -361,6 +370,10 @@ onMounted(() => {
   gap: 8px;
 }
 
+.key-tag {
+  margin-left: 8px;
+}
+
 .model-grid {
   grid-template-columns: 1fr 1fr 1.4fr 0.8fr auto;
 }
@@ -395,10 +408,6 @@ onMounted(() => {
 .json-error {
   margin: 8px 0 0;
   font-size: 12px;
-  color: var(--el-color-danger);
-}
-</style>
- font-size: 12px;
   color: var(--el-color-danger);
 }
 </style>

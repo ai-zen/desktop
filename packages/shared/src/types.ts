@@ -56,6 +56,46 @@ export interface HostControls {
   unsubscribe: (id: string) => Promise<void>;
 }
 
+// ==================== App info / attention / mini window ====================
+
+export interface AppInfo {
+  data_root: string;
+  memory_file: string;
+  database_file: string;
+  host_log: string;
+  host_file: string;
+}
+
+export type AttentionKind = "form" | "handoff" | "notice" | "async";
+
+export interface AttentionItem {
+  id: string;
+  kind: AttentionKind;
+  session_id: string | null;
+  session_name?: string;
+  title: string;
+  detail: string;
+  level: "info" | "success" | "warning" | "error";
+  created_at: number;
+  silent?: boolean;
+}
+
+export interface AttentionControls {
+  update: (items: AttentionItem[]) => Promise<void>;
+}
+
+export interface MiniControls {
+  setActiveSession: (session_id: string, name: string) => void;
+  getContext: () => Promise<{ session_id: string; name: string } | null>;
+  hide: () => void;
+}
+
+export interface AppControls {
+  info: () => Promise<AppInfo>;
+  attention: AttentionControls;
+  mini: MiniControls;
+}
+
 // ==================== Window / dialog ====================
 
 export interface WindowControls {
@@ -73,6 +113,7 @@ export interface ElectronAPI {
   window: WindowControls;
   connection: ConnectionControls;
   host: HostControls;
+  app: AppControls;
 }
 
 // ==================== IPC channel names ====================
@@ -80,6 +121,8 @@ export interface ElectronAPI {
 export const HOST_EVENT_CHANNEL = "host:event";
 export const CONNECTION_STATE_CHANNEL = "connection:state";
 export const WINDOW_MAXIMIZE_CHANNEL = "window:maximizeChange";
+export const ATTENTION_OPEN_CHANNEL = "attention:open";
+export const MINI_FOCUS_CHANNEL = "mini:focus";
 
 declare global {
   interface Window {

@@ -15,6 +15,7 @@ import {
   type SessionMirrorSnapshot,
   type StreamEnd,
 } from "./sessionMirror.js";
+import { withAssetSections } from "./formatting.js";
 
 const REATTACH_DELAYS_MS = [250, 500, 1000, 2000, 4000, 5000];
 
@@ -22,6 +23,7 @@ export interface SendOptions {
   priority?: "high" | "low";
   source?: string;
   idempotency_key?: string;
+  asset_ids?: readonly string[];
 }
 
 export interface SendReceipt {
@@ -80,7 +82,8 @@ export class SessionConnection {
   }
 
   async send(content: string, options: SendOptions = {}): Promise<SendReceipt> {
-    const receipt = await sessionApi.push(this.session_id, content, {
+    const sections = withAssetSections(content, options.asset_ids ?? []);
+    const receipt = await sessionApi.push(this.session_id, sections, {
       ...(options.priority === undefined ? {} : { priority: options.priority }),
       ...(options.source === undefined ? {} : { source: options.source }),
       ...(options.idempotency_key === undefined

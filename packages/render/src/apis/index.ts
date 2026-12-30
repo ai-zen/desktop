@@ -1,4 +1,5 @@
 import type {
+  AssetRow,
   AutoHandoff,
   CredentialRow,
   EndpointRow,
@@ -8,9 +9,15 @@ import type {
   McpLayer,
   McpServer,
   NoticeRow,
+  ScheduleMissed,
+  ScheduleRow,
+  ScheduleRuleInput,
+  ScheduleTarget,
+  SearchHit,
   SessionUpdateFrame,
   SessionView,
   SessionWatchFrame,
+  SessionWireRow,
   SettingRowWithLayer,
   TextModelRow,
   WorkspaceRow,
@@ -19,6 +26,19 @@ import type {
 import type { HostRpcErrorPayload } from "@ai-zen/desktop-shared";
 import { hostMutate, hostQuery, hostSubscribe } from "./host.js";
 import type { SessionOpenView } from "../lib/sessionMirror.js";
+
+export interface SessionContextView {
+  session_id: string;
+  workspace_id: string;
+  cwd: string;
+  agent_id: string;
+  model_id: string | null;
+  reasoning_level: string | null;
+  memory_file: string;
+  tools: string[];
+  skills: string[];
+  mcps: string[];
+}
 
 export interface WorkspaceReloadReport {
   workspace_id: string;
@@ -50,6 +70,11 @@ export const workspaceApi = {
       "workspace.reload",
       tool_change === undefined ? { workspace_id } : { workspace_id, tool_change },
     ),
+  files: (workspace_id: string, query?: string) =>
+    hostQuery<{ state: "scanning" | "ready"; files: string[] }>(
+      "workspace.files",
+      query === undefined || query === "" ? { workspace_id } : { workspace_id, query },
+    ),
 };
 
 export const sessionApi = {
@@ -64,6 +89,8 @@ export const sessionApi = {
       agent_id === undefined || agent_id === "" ? { workspace_id } : { workspace_id, agent_id },
     ),
   open: (session_id: string) => hostQuery<SessionOpenView>("session.open", { session_id }),
+  context: (session_id: string) =>
+    hostQuery<{ context: SessionContextView }>("session.context", { session_id }),
   update: (
     session_id: string,
     handlers: {
@@ -157,6 +184,7 @@ export const handoffApi = {
 
 export const formApi = {
   list: (session_id: string) => hostQuery<{ forms: FormRequest[] }>("form.list", { session_id }),
+  pending: () => hostQuery<{ forms: FormRequest[] }>("form.pending"),
   answer: (form_id: string, answer: FormAnswer) =>
     hostMutate<{ form: FormRequest }>("form.answer", { form_id, answer }),
 };
@@ -242,11 +270,26 @@ export const modelsApi = {
   },
 };
 
+export type McpConnectionState = "disconnected" | "connecting" | "connected" | "error";
+
 export const mcpApi = {
   list: (workspace_id: string) =>
     hostQuery<{ servers: { scope: McpLayer; server: McpServer }[] }>("mcp.servers.list", {
       workspace_id,
     }),
+  status: (workspace_id: string) =>
+    hostQuery<{ servers: { scope: McpLayer; server: McpServer; state: McpConnectionState }[] }>(
+      "mcp.servers.status",
+      { workspace_id },
+    ),
+  test: (workspace_id: string, server_id: string) =>
+    hostMutate<{
+      server_id: string;
+      state: "connected";
+      tools: number;
+      resources: number;
+      skills: number;
+    }>("mcp.servers.test", { workspace_id, server_id }),
   save: (workspace_id: string, scope: McpLayer, server: McpServer) =>
     hostMutate<{ server: McpServer }>("mcp.servers.update", { workspace_id, scope, server }),
   remove: (workspace_id: string, scope: McpLayer, server_id: string) =>
@@ -279,5 +322,55 @@ export const credentialsApi = {
     hostMutate<{ credential: CredentialRow; token: string }>("credentials.create", { note }),
   revoke: (credential_id: string) =>
     hostMutate<{ credential: CredentialRow }>("credentials.revoke", { credential_id }),
+};
+
+export const assetApi = {
+  upload: (input: {
+    name?: string | null;
+    mime: string;
+    base64: string;
+    session_id?: string;
+  }) => hostMutate<{ asset: AssetRow }>("asset.upload", input),
+  get: (asset_id: string) =>
+    hostQuery<{ mime: string; base64: string }>("asset.get", { asset_id }),
+  list: (session_id: string) =>
+    hostQuery<{ assets: AssetRow[] }>("asset.list", { session_id }),
+};
+
+export const searchApi = {
+  messages: (input: {
+    keyword: string;
+    within?: { session_id: string } | { workspace_id: string };
+    limit: number;
+  }) => hostQuery<{ messages: SearchHit[] }>("search.messages", input),
+  sessions: (input: { keyword: string; workspace_id?: string; limit: number }) =>
+    hostQuery<{ sessions: SessionWireRow[] }>("search.sessions", input),
+};
+
+export const upgradesApi = {
+  upgrade: (version: string) =>
+    hostMutate<{ version: string; restarting: true }>("upgrades.upgrade", { version }),
+};
+
+export const scheduleApi = {
+  list: () => hostQuery<{ schedules: ScheduleRow[] }>("schedule.list"),
+  create: (input: {
+    target: ScheduleTarget;
+    message: string;
+    rule: ScheduleRuleInput;
+    missed?: ScheduleMissed;
+    enabled?: boolean;
+  }) => hostMutate<{ schedule: ScheduleRow }>("schedule.create", input),
+  update: (
+    id: string,
+    changes: {
+      target?: ScheduleTarget;
+      message?: string;
+      rule?: ScheduleRuleInput;
+      missed?: ScheduleMissed;
+      enabled?: boolean;
+    },
+  ) => hostMutate<{ schedule: ScheduleRow }>("schedule.update", { id, ...changes }),
+  remove: (id: string) => hostMutate<{ changed: boolean }>("schedule.delete", { id }),
 };
 

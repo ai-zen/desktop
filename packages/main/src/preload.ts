@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron/renderer";
 
-import type { ConnectionSettings, HostProcedureKind } from "@ai-zen/desktop-shared";
+import type {
+  AttentionItem,
+  ConnectionSettings,
+  HostProcedureKind,
+} from "@ai-zen/desktop-shared";
 
 contextBridge.exposeInMainWorld("electronAPI", {
   on: (channel: string, callback: (...args: unknown[]) => void) => {
@@ -36,5 +40,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     subscribe: (id: string, path: string, input: unknown) =>
       ipcRenderer.invoke("host:subscribe", id, path, input),
     unsubscribe: (id: string) => ipcRenderer.invoke("host:unsubscribe", id),
+  },
+
+  app: {
+    info: () => ipcRenderer.invoke("app:info"),
+    attention: {
+      update: (items: AttentionItem[]) => ipcRenderer.invoke("attention:update", items),
+    },
+    mini: {
+      setActiveSession: (session_id: string, name: string) =>
+        ipcRenderer.send("mini:setActive", session_id, name),
+      getContext: () => ipcRenderer.invoke("mini:context"),
+      hide: () => ipcRenderer.send("mini:hide"),
+    },
   },
 });

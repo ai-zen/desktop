@@ -41,11 +41,12 @@
         </div>
 
         <template v-if="!isTool">
-          <MarkdownContent v-if="isAssistant" :content="contentText" />
-          <div v-else class="content">
+          <MarkdownContent v-if="isAssistant && contentText !== ''" :content="contentText" />
+          <div v-else-if="!isAssistant && contentText !== ''" class="content">
             <span v-if="sourceLabel" class="source-tag">{{ sourceLabel }}</span>
             <span v-html="contentHtml"></span>
           </div>
+          <MessageAssets v-if="assetSections.length > 0" :sections="assetSections" />
         </template>
 
         <div v-if="isError" class="error-bar">
@@ -83,6 +84,8 @@ import {
 } from "@element-plus/icons-vue";
 
 import MarkdownContent from "@/components/MarkdownContent.vue";
+import MessageAssets from "@/components/MessageAssets.vue";
+import { assetSectionsOf } from "../../lib/formatting.js";
 import type { Message, MessageStream } from "../../lib/sessionMirror.js";
 import { displayContent, displayReasoning, isInFlight } from "../../lib/status.js";
 
@@ -145,6 +148,7 @@ const showReasoning = computed(() => isInFlight(props.message));
 const contentText = computed(() => displayContent(props.message, props.stream));
 const reasoning = computed(() => displayReasoning(props.message, props.stream));
 const toolCalls = computed(() => props.message.tool_calls ?? []);
+const assetSections = computed(() => assetSectionsOf(props.message.content));
 
 const sourceLabel = computed(() => {
   const source = props.message.source;
