@@ -30,6 +30,8 @@ export const useUiStore = defineStore("ui", {
 
   getters: {
     models: (state): TextModelRow[] => state.textModels,
+    hasApiKey: (state): boolean =>
+      state.endpoints.some((endpoint) => (endpoint.api_key ?? "").trim() !== ""),
     defaultModel: (state): string | null => {
       const row = state.settings.find((item) => item.key === "default_model");
       const value = row?.value ?? row?.default;

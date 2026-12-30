@@ -108,6 +108,7 @@ import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { ImageModelRow, TextModelRow } from "@ai-zen/agents-sdk";
 
+import EndpointFields from "../../components/EndpointFields.vue";
 import { errorText } from "../../apis/host.js";
 import { modelsApi } from "../../apis/index.js";
 import { useUiStore } from "../../stores/ui.js";
@@ -354,6 +355,12 @@ onMounted(() => {
   align-items: center;
 }
 
+.endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .model-grid {
   grid-template-columns: 1fr 1fr 1.4fr 0.8fr auto;
 }
@@ -388,6 +395,10 @@ onMounted(() => {
 .json-error {
   margin: 8px 0 0;
   font-size: 12px;
+  color: var(--el-color-danger);
+}
+</style>
+ font-size: 12px;
   color: var(--el-color-danger);
 }
 </style>

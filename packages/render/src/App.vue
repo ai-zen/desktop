@@ -42,12 +42,6 @@ async function init(): Promise<void> {
   await workspaceStore.load();
   await sessionsStore.startWatching();
 
-  const hasApiKey = uiStore.endpoints.some((endpoint) => (endpoint.api_key ?? "").trim() !== "");
-  if (!hasApiKey) {
-    ElMessage.warning("还没有填写 API Key：请在设置页的「模型」里为端点填入密钥");
-    if (uiStore.currentView !== "settings") uiStore.setView("settings");
-  }
-
   if (uiStore.currentView !== "settings") {
     uiStore.setView(workspaceStore.workspaces.length === 0 ? "guide" : "main");
   }
@@ -83,6 +77,31 @@ watch(
     if (!ready) {
       initialized = false;
       sessionsStore.stopWatching();
+      chatStore.reset();
+      return;
+    }
+    void initOnce();
+  },
+);
+
+onUnmounted(() => {
+  disposed = true;
+  unsubscribeState?.();
+  unsubscribeState = null;
+  sessionsStore.stopWatching();
+  chatStore.reset();
+});
+</script>
+
+<style lang="scss">
+.app-wrapper {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>
+);
       chatStore.reset();
       return;
     }

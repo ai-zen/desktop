@@ -45,12 +45,14 @@ import McpSection from "./McpSection.vue";
 import PluginsSection from "./PluginsSection.vue";
 import CredentialsSection from "./CredentialsSection.vue";
 import { useUiStore } from "../../stores/ui.js";
+import { useWorkspaceStore } from "../../stores/workspace.js";
 
 const uiStore = useUiStore();
+const workspaceStore = useWorkspaceStore();
 const activeTab = ref("connection");
 
 function goBack() {
-  uiStore.setView("main");
+  uiStore.setView(workspaceStore.workspaces.length === 0 ? "guide" : "main");
 }
 </script>
 
