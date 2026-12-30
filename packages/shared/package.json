@@ -3,8 +3,22 @@
   "private": true,
   "type": "module",
   "main": "src/types.ts",
-  "scripts": {},
+  "types": "src/types.ts",
+  "exports": {
+    ".": {
+      "types": "./src/types.ts",
+      "default": "./src/types.ts"
+    },
+    "./address": {
+      "types": "./src/address.ts",
+      "default": "./src/address.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run"
+  },
   "dependencies": {
-    "@ai-zen/agents-core": "^4.1.0"
+    "@ai-zen/agents-core": "link:../../../agents/packages/core"
   }
 }

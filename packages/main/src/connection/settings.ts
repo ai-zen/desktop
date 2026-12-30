@@ -1,53 +1,125 @@
 /**
- * 桌面端的连接配置 —— **只是把包里那一份绑到本仓的落点上**，规则一条都不在这里。
+ * Desktop connection settings at <data root>/desktop/connection.json.
  *
- * ## 为什么这里没有实现
- *
- * 读写（`0600` + `.tmp` → `rename`）、校验（`parseServerUrl` 那一份）、读不炸（坏文件回
- * `null`）、`local` ⇒ `undefined`（空串在连接层里的语义是「显式给了个空值」）以及界面上那一行
- * 字，全部在 `@ai-zen/agents-client` 的 `connection-settings.ts`。CLI 用的是同一份 —— 这套东西
- * 写第二遍的下场是**其中一份先修**：一端 0600、另一端 0644，而症状要等到某天有人 `cat` 完
- * 才知道。
- *
- * ## 这里只剩两件事
- *
- * 1. **落点**：`<AI_ZEN_DIR>/desktop/connection.json`（`cli/` 那份归 CLI）。两个客户端可能在两台
- *    机器上，也可能同机连着不同的服务端 —— 「我这个终端连哪台」与「我的桌面端连哪台」是两件事。
- *    放在 `desktop/` 子目录下而不是根下：根下（`config.json` / `agents/` / `workspaces/` /
- *    `run/`）全是**服务端的事实**，客户端往里写东西会模糊那条边界。
- * 2. **「没配过」的第三种情形**：`readSettings` 返回 `ConnectionSettings | null`，`null` 表示这份
- *    文件不存在或不可用 —— 首启的判据。别用 `{ mode: "local" }` 兜底：那会把首启压成「用户选过
- *    本地」，于是应用一启动就去拉起一个本地服务端，引导屏永远出不来。
+ * This is the only local file the desktop writes. Shape follows the 2.0 CLI connection file:
+ * { "mode": "local" } or { "mode": "remote", "url": "wss://...", "token"?: "..." }.
+ * Read problems (missing / broken JSON / invalid fields) return null = never configured,
+ * which is what drives the first-run guide instead of silently falling back to local.
  */
 
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import {
-  connectionSettingsPath,
-  readConnectionSettings,
-  writeConnectionSettings,
-  type ConnectionSettings,
-} from "@ai-zen/agents-client";
+  isLoopbackHost,
+  normalizeServerAddress,
+} from "@ai-zen/desktop-shared/address";
+import type { ConnectionSettings } from "@ai-zen/desktop-shared";
 
-// 规则从包里转出（本仓不再有第二份）
-export {
-  connectionLabel as labelOf,
-  connectionSettingsToTarget as connectionConfigOf,
-  describeConnection as describe,
-  parseConnectionSettings,
-} from "@ai-zen/agents-client";
-
-export type { ConnectionSettings };
-
-/** 配置文件路径（每次现拼：`aiZenDir` 是可注入的，模块顶层算出来就是一张快照） */
-export function connectionSettingsPathOf(aiZenDir: string): string {
-  return connectionSettingsPath(aiZenDir, "desktop");
+export function connectionSettingsPath(dataRoot: string): string {
+  return join(dataRoot, "desktop", "connection.json");
 }
 
-/** 读配置：`null` = 没配过（文件不在 / 坏 JSON / 字段不合法）。**不抛错**是契约的一半 */
-export function readSettings(aiZenDir: string): Promise<ConnectionSettings | null> {
-  return readConnectionSettings(connectionSettingsPathOf(aiZenDir));
+export type ConnectionParse =
+  | { ok: true; settings: ConnectionSettings }
+  | { ok: false; reason: string };
+
+export function parseConnectionSettings(value: unknown): ConnectionParse {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, reason: "连接配置的顶层必须是对象" };
+  }
+  const record = value as Record<string, unknown>;
+  const mode = record["mode"];
+  if (mode === "local") return { ok: true, settings: { mode: "local" } };
+  if (mode !== "remote") {
+    return { ok: false, reason: "mode 字段只能为 local 或 remote" };
+  }
+  const rawUrl = record["url"] ?? record["serverUrl"];
+  if (typeof rawUrl !== "string" || rawUrl.trim() === "") {
+    return { ok: false, reason: "选择了远程但未填写地址" };
+  }
+  let url: string;
+  try {
+    url = normalizeServerAddress(rawUrl);
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  const rawToken = record["token"] ?? record["serverToken"];
+  const token = typeof rawToken === "string" && rawToken.trim() !== "" ? rawToken.trim() : undefined;
+  return { ok: true, settings: token === undefined ? { mode: "remote", url } : { mode: "remote", url, token } };
 }
 
-/** 写配置（`0600` + 原子写由包里实现） */
-export function writeSettings(aiZenDir: string, settings: ConnectionSettings): Promise<void> {
-  return writeConnectionSettings(connectionSettingsPathOf(aiZenDir), settings);
+export function readConnectionSettings(path: string): ConnectionSettings | null {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const result = parseConnectionSettings(parsed);
+  return result.ok ? result.settings : null;
+}
+
+export function writeConnectionSettings(path: string, settings: ConnectionSettings): void {
+  const parsed = parseConnectionSettings(settings);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.${process.pid}.tmp`;
+  const body = `${JSON.stringify(
+    parsed.settings.mode === "local"
+      ? { mode: "local" }
+      : {
+          mode: "remote",
+          url: parsed.settings.url,
+          ...(parsed.settings.token === undefined ? {} : { token: parsed.settings.token }),
+        },
+    null,
+    2,
+  )}\n`;
+  writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
+  try {
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  chmodSync(path, 0o600);
+}
+
+export function connectionLabel(settings: ConnectionSettings): string {
+  return settings.mode === "local" ? "本机服务端" : settings.url ?? "";
+}
+
+export function describeConnection(settings: ConnectionSettings): string {
+  return settings.mode === "local"
+    ? "本地（发现文件 + 本机令牌）"
+    : `远程 ${settings.url ?? ""}${settings.token === undefined ? "（凭证取本机令牌）" : ""}`;
+}
+
+export function readSettingsFor(dataRoot: string): ConnectionSettings | null {
+  return readConnectionSettings(connectionSettingsPath(dataRoot));
+}
+
+export function writeSettingsFor(dataRoot: string, settings: ConnectionSettings): void {
+  writeConnectionSettings(connectionSettingsPath(dataRoot), settings);
+}
+
+export function localTokenFor(dataRoot: string): string {
+  return localToken(pathsFor(dataRoot).tokenFile);
+}
+
+export function remoteTokenHint(url: string, tokenFile: string): string {
+  return isLoopbackHost(url)
+    ? `本机令牌不可读：「${tokenFile}」中没有可用的凭证`
+    : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`;
+}
+  return isLoopbackHost(url)
+    ? `本机令牌不可读：「${tokenFile}」中没有可用的凭证`
+    : `远程地址「${url}」需要填写凭证（本机令牌只用于回环地址）`;
 }
